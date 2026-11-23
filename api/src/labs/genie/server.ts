@@ -5,6 +5,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { claudeAgent } from './agent.js'
 import { buildGenieApp } from './app.js'
 import { bulbordMemberVerifier } from './members.js'
+import { deepgramProvider } from './speech.js'
 import { memoryStore, postgresStore } from './store.js'
 
 // Genie's own process (labs/genie/README.md). Runs as the `genie` Railway
@@ -14,6 +15,7 @@ import { memoryStore, postgresStore } from './store.js'
 // Env:
 //   ANTHROPIC_API_KEY        required
 //   BULBORD_API_URL          where to check a member's sign-in (default: local API)
+//   DEEPGRAM_API_KEY         live speech-to-text; unset = the page can't listen
 //   GENIE_DATABASE_URL       the lab_genie login; unset = state kept in memory
 //   GENIE_ALLOWED_ORIGINS    comma-separated page origins
 //   GENIE_EFFORT             low | medium | high (default medium)
@@ -27,6 +29,7 @@ const app = await buildGenieApp({
     fast: process.env.GENIE_FAST === '1',
   }),
   store: process.env.GENIE_DATABASE_URL ? postgresStore(process.env.GENIE_DATABASE_URL) : memoryStore(),
+  speech: process.env.DEEPGRAM_API_KEY ? deepgramProvider(process.env.DEEPGRAM_API_KEY) : null,
   verifyMember: bulbordMemberVerifier(process.env.BULBORD_API_URL ?? 'http://localhost:3001'),
   allowedOrigins: (process.env.GENIE_ALLOWED_ORIGINS ?? 'https://nettelhorst.bulbord.com,http://localhost:5173')
     .split(',')

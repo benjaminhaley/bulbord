@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { extractPage, type GenieAgent } from './agent.js'
 import { buildGenieApp } from './app.js'
 import { bulbordMemberVerifier } from './members.js'
+import { deepgramProvider, phraseAssembler, type SpeechEvents, type SpeechProvider } from './speech.js'
 import { memoryStore } from './store.js'
 
 const MEMBER = 'a3f1c2d4-0000-4000-8000-000000000001'
@@ -23,10 +24,18 @@ afterEach(async () => {
   app = null
 })
 
+// A speech service the test drives by hand: `speaking.say('...')` ends a phrase.
+const speaking: { events: SpeechEvents | null; audio: number } = { events: null, audio: 0 }
+const fakeSpeech: SpeechProvider = (events) => {
+  speaking.events = events
+  return { send: (a) => void (speaking.audio += a.length), close: () => {} }
+}
+
 async function build(agent = fakeAgent(), store = memoryStore()) {
   app = await buildGenieApp({
     agent,
     store,
+    speech: fakeSpeech,
     verifyMember: async (t) => tokens[t] ?? null,
     allowedOrigins: ['https://nettelhorst.bulbord.com'],
   })
@@ -170,6 +179,102 @@ describe('genie', () => {
   it('rejects an empty phrase', async () => {
     await build()
     expect((await say('good', { text: '   ' })).statusCode).toBe(400)
+  })
+})
+
+describe('listening over a socket', () => {
+  async function open() {
+    await app!.ready()
+    const ws = await app!.injectWS('/listen', { headers: { origin: 'https://nettelhorst.bulbord.com' } })
+    const messages: Record<string, unknown>[] = []
+    ws.on('message', (d: Buffer) => messages.push(JSON.parse(d.toString())))
+    return { ws, messages }
+  }
+
+  it('turns a member\'s audio into requests', async () => {
+    const agent = fakeAgent()
+    await build(agent)
+    const { ws, messages } = await open()
+    ws.send(JSON.stringify({ type: 'hello', token: 'good' }))
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'ready' }))
+    ws.send(Buffer.alloc(3200))
+    await vi.waitFor(() => expect(speaking.audio).toBeGreaterThan(0))
+    speaking.events!.onHeard('show a')
+    speaking.events!.onPhrase('show a rocket')
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'phrase', text: 'show a rocket', request: 'show a rocket' }))
+    expect(messages).toContainEqual({ type: 'heard', text: 'show a' })
+    expect((await settled()).page.title).toBe('show a rocket')
+    ws.terminate()
+  })
+
+  it('refuses someone who isn\'t signed in', async () => {
+    await build()
+    const { ws, messages } = await open()
+    ws.send(JSON.stringify({ type: 'hello', token: 'nope' }))
+    await vi.waitFor(() => expect(messages).toContainEqual(expect.objectContaining({ type: 'error', code: 'login_required' })))
+    ws.terminate()
+  })
+})
+
+describe('phraseAssembler', () => {
+  const result = (transcript: string, is_final: boolean, speech_final = false) => ({ type: 'Results', is_final, speech_final, channel: { alternatives: [{ transcript }] } })
+
+  it('builds a phrase from finished segments and ends it on a pause', () => {
+    const heard: string[] = []
+    const phrases: string[] = []
+    const feed = phraseAssembler({ onHeard: (t) => heard.push(t), onPhrase: (t) => phrases.push(t) })
+    feed(result('let\'s', false))
+    feed(result('let\'s play a', true))
+    feed(result('maze', false))
+    feed(result('maze game', true, true))
+    expect(heard).toEqual(['let\'s', 'let\'s play a', 'let\'s play a maze'])
+    expect(phrases).toEqual(['let\'s play a maze game'])
+  })
+
+  it('ends a phrase on UtteranceEnd, and ignores empty ones', () => {
+    const phrases: string[] = []
+    const feed = phraseAssembler({ onHeard: () => {}, onPhrase: (t) => phrases.push(t) })
+    feed({ type: 'UtteranceEnd' })
+    feed(result('draw a cat', true))
+    feed({ type: 'UtteranceEnd' })
+    expect(phrases).toEqual(['draw a cat'])
+  })
+})
+
+describe('deepgramProvider', () => {
+  it('connects with the key, sends audio once open, and passes phrases on', () => {
+    const sockets: FakeSocket[] = []
+    class FakeSocket {
+      static OPEN = 1
+      readyState = 0
+      sent: unknown[] = []
+      binaryType = ''
+      onopen: (() => void) | null = null
+      onmessage: ((e: { data: unknown }) => void) | null = null
+      onclose: (() => void) | null = null
+      onerror: (() => void) | null = null
+      constructor(
+        readonly url: string,
+        readonly protocols: string[],
+      ) {
+        sockets.push(this)
+      }
+      send(d: unknown) {
+        this.sent.push(d)
+      }
+      close() {}
+    }
+    const phrases: string[] = []
+    const stream = deepgramProvider('KEY', FakeSocket as unknown as typeof WebSocket)({ onHeard: () => {}, onPhrase: (t) => phrases.push(t), onClose: () => {} })
+    stream.send(new Uint8Array(10))
+    expect(sockets[0].url).toContain('encoding=linear16')
+    expect(sockets[0].protocols).toEqual(['token', 'KEY'])
+    sockets[0].readyState = 1
+    sockets[0].onopen!()
+    expect(sockets[0].sent).toHaveLength(1)
+    sockets[0].onmessage!({ data: JSON.stringify({ type: 'Results', is_final: true, speech_final: true, channel: { alternatives: [{ transcript: 'hi genie' }] } }) })
+    expect(phrases).toEqual(['hi genie'])
+    stream.close()
   })
 })
 

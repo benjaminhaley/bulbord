@@ -40,22 +40,33 @@ built 2026-11-20.
 
 ## How it works
 
-- The page listens with the browser's own speech recognition
-  (`webkitSpeechRecognition`: Chrome, Edge, Safari; not Firefox). On load it
-  asks for the microphone at once (permission already granted → straight in;
-  otherwise `getUserMedia` to bring up the prompt, and a "Turn on the
-  microphone" button for browsers that need a tap). A full-screen gate covers
-  everything until recognition actually starts; the mic button pauses (back to
-  the gate). Where recognition doesn't exist the gate says so. **Inside the
-  iOS app it can't work**: the WebView has no speech recognition and the app
-  has no `NSMicrophoneUsageDescription`, so the gate offers an "Open in Safari"
-  button (`x-safari-https://…`). **The same goes for every other iPhone
-  browser** (Chrome, Firefox, Edge): they're embedded WebKit views that expose
-  `webkitSpeechRecognition` but never prompt or listen
-  ([WebKit bug 239816](https://bugs.webkit.org/show_bug.cgi?id=239816)), so
-  the page detects them by user agent and sends people to Safari too. Making it work in the app would need a native speech plugin, that
+- **Listening works the same in every browser** (Ben, 2026-11-23: "Safari
+  only is not a viable solution"). Browsers' own speech recognition is out:
+  it only works in Safari and Chrome, and on iPhone every browser but Safari
+  exposes `webkitSpeechRecognition` without it ever prompting or listening
+  ([WebKit bug 239816](https://bugs.webkit.org/show_bug.cgi?id=239816)).
+  Instead the page records the mic itself (`getUserMedia` → an AudioWorklet,
+  ScriptProcessor where there's none), downsamples to 16 kHz 16-bit mono, and
+  streams it over a WebSocket (`GET /listen`) to Genie's server, which relays
+  it to **Deepgram** live transcription (`speech.ts`, nova-3) and runs each
+  finished phrase through the gate. The page gets back `heard` (live caption)
+  and `phrase` (with the request, if any).
+- **Cost control:** audio is only sent while someone's talking. A level gate
+  in the page opens on speech (with 0.4s from just before) and stays open 1.5s
+  after, so Deepgram hears the pause that ends a phrase. The server keeps
+  Deepgram's socket alive in silence, reconnects when it's dropped, allows one
+  stream per member and 12 at once, and stops a member after 30 minutes of
+  audio in an hour. Deepgram bills by audio seconds sent.
+- **The gate.** On load the page asks for the microphone at once (a browser
+  that needs a tap gets a "Turn on the microphone" button: the audio context
+  is created and resumed inside that tap). A full-screen gate covers everything
+  until the mic, audio and socket are all running; the mic button pauses (back
+  to the gate). It explains a blocked mic, a missing one, or a server problem
+  (e.g. no Deepgram key). **Inside the iOS app it can't work yet**: the app
+  has no `NSMicrophoneUsageDescription` (asking for the mic without it crashes
+  the app), so the gate offers a link to copy into a browser. That needs the
   Info.plist key and a new TestFlight build. The "type a wish" box (behind the
-  gate, skips the Haiku gate) stays as a fallback.
+  gate, skips the gate model) stays as a fallback.
 - `POST /say {text, typed?}` with the member's Bulbord token. The server checks
   the token by calling Bulbord's public `GET /auth/me` (it imports nothing
   from Bulbord) and accepts only approved members (cached 5 min).
@@ -109,6 +120,7 @@ warns but doesn't fail Bulbord's deploy.
 | Variable | |
 |---|---|
 | `ANTHROPIC_API_KEY` | same key as the API |
+| `DEEPGRAM_API_KEY` | live speech-to-text. Unset = the page says Genie can't listen. |
 | `BULBORD_API_URL` | `https://api-production-a551.up.railway.app` |
 | `GENIE_DATABASE_URL` | the `lab_genie` login (internal host). Its password is derived from `SESSION_SECRET` the same way as other labs (`provisionLabDatabase('genie')` in `api/src/labs/sandbox.ts`), set once by hand. If `SESSION_SECRET` is rotated, re-run that and update this. Unset = state kept in memory. |
 | `GENIE_ALLOWED_ORIGINS` | `https://nettelhorst.bulbord.com` |

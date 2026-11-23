@@ -64,7 +64,8 @@
   }
   .btn svg { width: 22px; height: 22px; fill: currentColor; }
   #mic { background: var(--live); }
-  #mic .dot { animation: pulse 1.4s ease-in-out infinite; }
+  #mic .dot { opacity: .55; transition: opacity .15s; }
+  #mic.hearing .dot { opacity: 1; }
   @keyframes pulse { 50% { opacity: 0.35; } }
   #type-form { display: none; flex: 1; gap: 8px; }
   #type-form input {
@@ -93,7 +94,7 @@
   #gate .go { background: var(--accent); color: #1c1407; font-weight: 700; height: 56px; padding: 0 28px; font-size: 1.0625rem; }
   #gate code { user-select: all; background: rgba(255,255,255,.08); border-radius: 8px; padding: 6px 10px; font-size: .875rem; word-break: break-all; }
   @media (prefers-reduced-motion: reduce) {
-    #mic .dot, #gate .lamp, #caption.small .big { animation: none; }
+    #gate .lamp, #caption.small .big { animation: none; }
   }
 </style>
 </head>
@@ -138,7 +139,6 @@
   var notice = null // {text, until}
   var heard = '' // interim words while someone is talking
   var listening = false // want the mic on
-  var running = false // the recognizer is actually on
   var signedOut = !token
 
   function safeGet(key) { try { return localStorage.getItem(key) } catch (e) { return null } }
@@ -373,55 +373,51 @@
   }
 
   // --- the gate ---
-  var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  var AudioCtx = window.AudioContext || window.webkitAudioContext
+  var canListen = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && AudioCtx && window.WebSocket)
   var gateKind = null
+  var gateMessage = ''
   var askFailed = false
-  var lastError = ''
   function inNativeApp() {
     var cap = window.Capacitor
     return !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform())
   }
-  // On iPhone every browser but Safari (Chrome, Firefox, Edge, Google, the
-  // Bulbord app) is an embedded WebKit view: it exposes webkitSpeechRecognition
-  // but it never works and never shows a permission prompt
-  // (https://bugs.webkit.org/show_bug.cgi?id=239816). Safari's UA alone has
-  // "Version/… Safari/" with no CriOS/FxiOS/EdgiOS/GSA.
-  function iosNotSafari() {
-    var ua = navigator.userAgent
-    if (!/iPhone|iPad|iPod/.test(ua)) return false
-    return /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua) || !/Version\/[\d.]+.*Safari\//.test(ua)
-  }
   var GENIE_URL = location.origin + '/labs/genie/'
   var BACK = '<a class="back" href="/labs" aria-label="Back to Labs">‹</a>'
-  function setGate(kind) {
+  var BLOCKED_HINT = 'Allow it in the site settings (the icon next to the address bar; on iPhone: Settings → your browser → Microphone, or aA → Website Settings in Safari), then tap below.'
+  function setGate(kind, message) {
     gateKind = kind
+    gateMessage = message || ''
     document.body.classList.toggle('gated', !!kind)
     if (!kind) { gateEl.innerHTML = ''; return }
     var title = 'Genie listens', text = '', hint = '', button = ''
     if (kind === 'signin') {
       text = 'Sign in to talk to Genie.'
       button = '<button class="btn go" data-act="signin">Sign in</button>'
-    } else if (kind === 'app' || kind === 'safari') {
-      text = kind === 'app'
-        ? 'Genie can’t hear you inside the Bulbord app yet. Open it in Safari instead.'
-        : 'On iPhone, only Safari lets a web page listen. Open Genie in Safari instead.'
-      // x-safari-https:// opens Safari from another app (iOS 17+).
-      button = '<a class="btn go" href="x-safari-' + esc(GENIE_URL) + '" style="text-decoration:none">Open in Safari</a>' +
-        '<code>' + esc(GENIE_URL) + '</code><button class="btn" data-act="copy">Copy link</button>'
+    } else if (kind === 'app') {
+      // The app needs a native build with microphone permission first.
+      text = 'Genie can’t hear you inside the Bulbord app yet. Open it in your browser instead.'
+      button = '<code>' + esc(GENIE_URL) + '</code><button class="btn go" data-act="copy">Copy link</button>'
     } else if (kind === 'unsupported') {
-      text = 'This browser can’t listen. Open Genie in Chrome or Safari.'
+      text = 'This browser can’t record from the microphone. Try a current version of Chrome, Safari, Firefox or Edge.'
     } else if (kind === 'ask' || kind === 'asking') {
       text = 'Genie works by listening. Let it use your microphone, then just say what you’d like to see.'
       button = '<button class="btn go" data-act="listen"' + (kind === 'asking' ? ' disabled' : '') + '>' + (kind === 'asking' ? 'Waiting for the microphone…' : 'Turn on the microphone') + '</button>'
-      if (askFailed) hint = (lastError ? '(' + esc(lastError) + ') ' : '') + 'Nothing popped up? Your browser may be blocking the microphone: allow it in the site settings (the icon next to the address, or Settings → Safari → Microphone on iPhone), then tap again.'
+      if (askFailed) hint = 'Nothing popped up? The microphone may be blocked. ' + BLOCKED_HINT
     } else if (kind === 'denied') {
       text = 'The microphone is blocked for this site, and Genie can’t work without it.'
-      hint = 'Allow it in the site settings (the icon next to the address, or Settings → Safari → Microphone on iPhone), then tap below.'
+      hint = BLOCKED_HINT
+      button = '<button class="btn go" data-act="listen">Try again</button>'
+    } else if (kind === 'nomic') {
+      text = 'Genie couldn’t find a microphone on this device.'
       button = '<button class="btn go" data-act="listen">Try again</button>'
     } else if (kind === 'paused') {
       title = 'Genie is paused'
       text = 'Genie isn’t listening right now.'
       button = '<button class="btn go" data-act="listen">Keep listening</button>'
+    } else if (kind === 'problem') {
+      text = esc(gateMessage)
+      button = '<button class="btn go" data-act="listen">Try again</button>'
     }
     gateEl.innerHTML = BACK + '<div class="lamp">🪔</div><h1 id="gate-title">' + title + '</h1><p>' + text + '</p>' +
       (hint ? '<p class="hint">' + hint + '</p>' : '') + button
@@ -431,9 +427,9 @@
     if (!act) return
     var what = act.getAttribute('data-act')
     if (what === 'signin') goSignIn()
-    else if (what === 'listen') startListening()
+    else if (what === 'listen') startListening(true)
     else if (what === 'copy') {
-      var done = function () { act.textContent = 'Copied. Paste it in Safari' }
+      var done = function () { act.textContent = 'Copied. Paste it in your browser' }
       if (navigator.clipboard) navigator.clipboard.writeText(GENIE_URL).then(done, function () {})
     }
   })
@@ -443,71 +439,213 @@
     return navigator.permissions.query({ name: 'microphone' }).then(function (s) { return s.state }, function () { return 'unknown' })
   }
 
-  // --- listening (the browser's own speech recognition) ---
-  var rec = null
-  var askTimer = 0
-  function startListening() {
+  // --- listening ---
+  // Browsers' own speech recognition only works in a few of them (no iPhone
+  // browser but Safari, not Firefox), so Genie records the mic itself, in
+  // every browser: raw audio, downsampled to 16 kHz 16-bit mono, streamed over
+  // a WebSocket to Genie's server, which transcribes it (Deepgram) and runs
+  // each phrase through the same request gate as typed wishes.
+  //
+  // To keep it cheap, audio only goes out while someone's talking: a simple
+  // level gate opens on speech (with 0.4s of audio from just before it) and
+  // stays open 1.5s after, long enough for the transcriber to hear the pause.
+  var RATE = 16000
+  var CHUNK = 320 // 20 ms at 16 kHz
+  var PREROLL = 20 // chunks (0.4 s)
+  var HANGOVER = 75 // chunks (1.5 s)
+  var SEND_EVERY = 5 // chunks (0.1 s) per frame sent
+  var ctx = null, micStream = null, sourceNode = null, procNode = null
+  var sock = null, sockReady = false, sockRetry = 0, fatal = false
+  var resampleBuf = new Float32Array(0), resamplePos = 0
+  var pending16 = [] // samples waiting to fill a chunk
+  var preroll = [], outBatch = [], quietFor = HANGOVER + 1, noiseFloor = 0.01
+
+  var WORKLET = 'registerProcessor("genie-tap",class extends AudioWorkletProcessor{process(i){var c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}})'
+
+  function startListening(fromTap) {
+    if (signedOut) return setGate('signin')
     listening = true
+    fatal = false
     if (gateKind) setGate('asking')
-    clearTimeout(askTimer)
-    askTimer = setTimeout(function () { if (gateKind === 'asking') { askFailed = true; setGate('ask') } }, 10000)
-    if (!rec) {
-      rec = new Recognition()
-      rec.continuous = true
-      rec.interimResults = true
-      rec.lang = 'en-US'
-      rec.onstart = function () {
-        running = true
-        clearTimeout(askTimer)
-        if (listening) setGate(null)
+    // Create and resume the audio context inside the tap: iPhone browsers only
+    // let audio start from one.
+    try { if (!ctx) ctx = new AudioCtx() } catch (e) { return setGate('unsupported') }
+    if (ctx.resume) ctx.resume().catch(function () {})
+    if (micStream && micStream.getAudioTracks().some(function (t) { return t.readyState === 'live' })) return afterMic()
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
+      micStream = stream
+      stream.getAudioTracks().forEach(function (t) {
+        // A phone can take the mic away (a call, the app going to the background).
+        t.addEventListener('ended', function () { if (listening) { askFailed = false; setGate('ask') } })
+      })
+      wire().then(afterMic, function () { setGate('problem', 'Genie couldn’t start recording on this browser.') })
+    }, function (err) {
+      listening = false
+      var name = err && err.name
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') return setGate('nomic')
+      micPermission().then(function (state) {
+        askFailed = !!fromTap
+        setGate(state === 'denied' || (name === 'NotAllowedError' && state === 'granted') ? 'denied' : 'ask')
+      })
+    })
+  }
+
+  function wire() {
+    if (sourceNode) sourceNode.disconnect()
+    sourceNode = ctx.createMediaStreamSource(micStream)
+    if (procNode) return Promise.resolve(sourceNode.connect(procNode))
+    var onSamples = function (samples) { if (listening && sockReady) takeSamples(samples) }
+    var done = function (node) { procNode = node; sourceNode.connect(node) }
+    if (ctx.audioWorklet && window.AudioWorkletNode) {
+      var url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }))
+      return ctx.audioWorklet.addModule(url).then(function () {
+        var node = new AudioWorkletNode(ctx, 'genie-tap')
+        node.port.onmessage = function (e) { onSamples(e.data) }
+        // Not connected to the speakers: a worklet with no outputs still runs
+        // in every browser that has worklets, but connect a muted gain to be safe.
+        var mute = ctx.createGain(); mute.gain.value = 0; node.connect(mute); mute.connect(ctx.destination)
+        done(node)
+      })
+    }
+    var sp = ctx.createScriptProcessor(4096, 1, 1)
+    sp.onaudioprocess = function (e) { onSamples(new Float32Array(e.inputBuffer.getChannelData(0))) }
+    var mute = ctx.createGain(); mute.gain.value = 0; sp.connect(mute); mute.connect(ctx.destination)
+    done(sp)
+    return Promise.resolve()
+  }
+
+  function afterMic() {
+    if (!listening) return
+    openSocket()
+    // Without a tap, resume() can stay pending until there is one.
+    var timeout = new Promise(function (r) { setTimeout(r, 800) })
+    Promise.race([ctx.resume ? ctx.resume() : null, timeout]).then(check, check)
+    function check() {
+      if (!listening) return
+      if (ctx.state !== 'running') {
+        // Started without a tap (permission was already given) and the
+        // browser wants one before audio runs.
+        askFailed = false
+        return setGate('ask')
+      }
+      if (sockReady) setGate(null)
+    }
+  }
+
+  // Box-filter downsample from the context's rate to 16 kHz, then 16-bit.
+  function takeSamples(input) {
+    var ratio = ctx.sampleRate / RATE
+    var buf = new Float32Array(resampleBuf.length + input.length)
+    buf.set(resampleBuf); buf.set(input, resampleBuf.length)
+    var pos = resamplePos
+    while (pos + ratio <= buf.length) {
+      var start = Math.floor(pos), end = Math.floor(pos + ratio), sum = 0
+      for (var i = start; i < end; i++) sum += buf[i]
+      pending16.push(sum / Math.max(1, end - start))
+      pos += ratio
+    }
+    var keep = Math.floor(pos)
+    resampleBuf = buf.slice(keep)
+    resamplePos = pos - keep
+    while (pending16.length >= CHUNK) chunk(pending16.splice(0, CHUNK))
+  }
+
+  function chunk(samples) {
+    var sum = 0
+    var pcm = new Int16Array(samples.length)
+    for (var i = 0; i < samples.length; i++) {
+      var v = Math.max(-1, Math.min(1, samples[i]))
+      sum += v * v
+      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff
+    }
+    var rms = Math.sqrt(sum / samples.length)
+    var threshold = Math.max(0.008, noiseFloor * 2.5)
+    if (rms > threshold) {
+      if (quietFor > HANGOVER) { outBatch = preroll.slice(); preroll = [] }
+      quietFor = 0
+    } else {
+      quietFor++
+      // Track the background level only while it's quiet.
+      noiseFloor = rms < noiseFloor ? noiseFloor * 0.95 + rms * 0.05 : noiseFloor * 0.998 + rms * 0.002
+    }
+    micBtn.classList.toggle('hearing', quietFor <= HANGOVER)
+    if (quietFor <= HANGOVER) {
+      outBatch.push(pcm)
+      if (outBatch.length >= SEND_EVERY) flushAudio()
+    } else {
+      if (outBatch.length) flushAudio()
+      preroll.push(pcm)
+      if (preroll.length > PREROLL) preroll.shift()
+    }
+  }
+  function flushAudio() {
+    var n = 0
+    outBatch.forEach(function (c) { n += c.length })
+    var all = new Int16Array(n), at = 0
+    outBatch.forEach(function (c) { all.set(c, at); at += c.length })
+    outBatch = []
+    if (sock && sockReady) try { sock.send(all.buffer) } catch (e) {}
+  }
+
+  function openSocket() {
+    if (sock || fatal) return
+    var ws = new WebSocket(GENIE.replace(/^http/, 'ws') + '/listen')
+    ws.binaryType = 'arraybuffer'
+    sock = ws
+    ws.onopen = function () { ws.send(JSON.stringify({ type: 'hello', token: token })) }
+    ws.onmessage = function (e) {
+      var m
+      try { m = JSON.parse(e.data) } catch (err) { return }
+      if (m.type === 'ready') {
+        sockReady = true
+        sockRetry = 0
+        if (listening && ctx && ctx.state === 'running') setGate(null)
+      } else if (m.type === 'heard') {
+        heard = m.text || ''
         render()
-      }
-      rec.onresult = function (e) {
-        var interim = ''
-        for (var i = e.resultIndex; i < e.results.length; i++) {
-          var r = e.results[i]
-          var text = r[0].transcript.trim()
-          if (r.isFinal) { if (text) say(text, false) } else interim += ' ' + text
-        }
-        heard = interim.trim()
-        render()
-      }
-      rec.onerror = function (e) {
-        lastError = e.error
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-          listening = false
-          clearTimeout(askTimer)
-          micPermission().then(function (state) {
-            askFailed = true
-            setGate(state === 'denied' ? 'denied' : 'ask')
-          })
-        }
-      }
-      rec.onend = function () {
-        running = false
+      } else if (m.type === 'phrase') {
         heard = ''
-        // Browsers stop after a while; keep going while it's wanted.
-        if (listening && !document.hidden) setTimeout(function () { if (listening && !running) begin() }, 300)
+        if (m.request) { magic.start(m.request); setNotice('Got it: “' + m.request + '”', 4000) }
         render()
+      } else if (m.type === 'notice') {
+        setNotice(m.message)
+      } else if (m.type === 'error') {
+        fatal = m.code !== 'busy'
+        if (m.code === 'login_required') { signedOut = true; listening = false; setGate('signin') }
+        else { listening = m.code === 'busy'; setGate('problem', m.message) }
       }
     }
-    begin()
+    ws.onclose = function () {
+      if (sock === ws) { sock = null; sockReady = false }
+      heard = ''
+      render()
+      if (listening && !fatal) {
+        // Reconnect quietly; the gate only comes back if it keeps failing.
+        sockRetry++
+        if (sockRetry > 4) setGate('problem', 'Can’t reach Genie right now.')
+        setTimeout(function () { if (listening && !sock) openSocket() }, Math.min(10000, 500 * Math.pow(2, sockRetry)))
+      }
+    }
   }
-  function begin() {
-    try { rec.start() } catch (e) { /* already started */ }
-  }
+
   function pause() {
     listening = false
     heard = ''
-    if (rec && running) { try { rec.stop() } catch (e) {} }
+    if (sock) { try { sock.close() } catch (e) {} }
+    if (ctx && ctx.suspend) ctx.suspend().catch(function () {})
     setGate('paused')
   }
   micBtn.addEventListener('click', pause)
   // Pause while the tab is hidden, pick up again when it's back.
   document.addEventListener('visibilitychange', function () {
-    if (!rec) return
-    if (document.hidden) { if (running) try { rec.stop() } catch (e) {} }
-    else if (listening && !running) begin()
+    if (!ctx || !listening) return
+    if (document.hidden) { ctx.suspend().catch(function () {}) }
+    else {
+      ctx.resume().then(function () {
+        if (ctx.state !== 'running') { askFailed = false; setGate('ask') }
+        else if (!sock) openSocket()
+      }, function () { setGate('ask') })
+    }
   })
 
   // --- talking ---
@@ -586,20 +724,14 @@
   // Ask for the microphone right away: nothing works until it's on.
   if (signedOut) setGate('signin')
   else if (inNativeApp()) setGate('app')
-  else if (iosNotSafari()) setGate('safari')
-  else if (!Recognition) setGate('unsupported')
+  else if (!canListen) setGate('unsupported')
   else {
     setGate('ask')
     micPermission().then(function (state) {
-      if (state === 'granted') return startListening()
       if (state === 'denied') return setGate('denied')
-      // Some browsers show the permission prompt without a tap; try now.
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-          stream.getTracks().forEach(function (t) { t.stop() })
-          startListening()
-        }, function () { /* needs a tap: the button is there */ })
-      }
+      // Already allowed, or a browser that prompts without a tap: try now.
+      // Where a tap is needed, the button is there.
+      if (state === 'granted' || state === 'prompt' || state === 'unknown') startListening(false)
     })
   }
 })()

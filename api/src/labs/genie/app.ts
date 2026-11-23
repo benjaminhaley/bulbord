@@ -1,8 +1,10 @@
 import cors from '@fastify/cors'
+import websocket from '@fastify/websocket'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 
 import type { GenieAgent } from './agent.js'
 import type { VerifyMember } from './members.js'
+import type { SpeechProvider } from './speech.js'
 import type { GeniePage, GenieStore } from './store.js'
 
 // Genie (Labs, feedback #192): one shared page that everyone watching sees,
@@ -12,6 +14,8 @@ import type { GeniePage, GenieStore } from './store.js'
 //   GET  /state   the current page and what Genie is working on (public)
 //   GET  /stream  the same, pushed as server-sent events (public)
 //   POST /say     a member's phrase: {text, typed?} with their Bulbord token
+//   GET  /listen  a WebSocket: the member's mic audio in, what was heard and
+//                 the requests found in it out (see the page and speech.ts)
 //
 // A heard phrase goes through the gate (is it a request?); a typed one is
 // always a request. Genie answers fast and in phases: the moment a request is
@@ -25,6 +29,7 @@ export interface GenieDeps {
   agent: GenieAgent
   store: GenieStore
   verifyMember: VerifyMember
+  speech: SpeechProvider | null // null: no speech-to-text configured
   allowedOrigins: string[]
   logger?: boolean
   now?: () => number
@@ -39,6 +44,12 @@ const PHRASES_PER_MINUTE = 30 // per member, gate calls
 const REQUESTS_PER_10_MIN = 10 // per member, requests that reach the genie
 const PAGES_PER_HOUR = 60 // everyone together
 const PROGRESS_EVERY_MS = 1500
+// Live speech-to-text is billed by the second of audio, and the page only
+// sends audio while someone's talking; these cap a stuck-open mic.
+const MAX_STREAMS = 12 // everyone together
+const AUDIO_SECONDS_PER_HOUR = 30 * 60 // per member
+const BYTES_PER_SECOND = 32_000 // 16 kHz, 16-bit, mono
+const MAX_FRAME = 64 * 1024
 
 interface Working {
   requests: string[]
@@ -83,6 +94,7 @@ export async function buildGenieApp(deps: GenieDeps) {
   const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 16 * 1024 })
   const originAllowed = (origin: string | undefined) => !origin || deps.allowedOrigins.includes(origin)
   await app.register(cors, { origin: (origin, cb) => cb(null, originAllowed(origin)) })
+  await app.register(websocket, { options: { maxPayload: MAX_FRAME } })
 
   const phraseLimit = windowLimiter(PHRASES_PER_MINUTE, 60_000, now)
   const requestLimit = windowLimiter(REQUESTS_PER_10_MIN, 10 * 60_000, now)
@@ -230,34 +242,123 @@ export async function buildGenieApp(deps: GenieDeps) {
     })
   })
 
-  app.post('/say', async (request) => {
-    const member = await requireMember(request)
-    const body = (request.body ?? {}) as { text?: unknown; typed?: unknown }
-    const phrase = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim().slice(0, MAX_PHRASE) : ''
+  // A phrase from a member: heard ones go through the gate, typed ones are
+  // requests as they are. Returns the request it made, if any.
+  async function handlePhrase(memberId: string, raw: string, typed: boolean) {
+    const phrase = raw.replace(/\s+/g, ' ').trim().slice(0, MAX_PHRASE)
     if (!phrase) throw new HttpError(400, 'Say something first')
-    if (!phraseLimit(member.id)) throw new HttpError(429, 'Genie is hearing a lot from you. Give it a moment.', 'rate_limited')
+    if (!phraseLimit(memberId)) throw new HttpError(429, 'Genie is hearing a lot from you. Give it a moment.', 'rate_limited')
 
     let requestText: string | null = phrase
-    if (body.typed !== true) {
+    if (!typed) {
       const t = now()
-      const mine = (recent.get(member.id) ?? []).filter((r) => t - r.at < RECENT_MS)
+      const mine = (recent.get(memberId) ?? []).filter((r) => t - r.at < RECENT_MS)
       const showing = (await currentPage())?.title ?? ''
       const gate = await deps.agent.gate({ phrase, recent: mine.map((r) => r.text), showing })
       requestText = gate.request
       // A phrase that completed a request is used up; otherwise keep it as context.
-      recent.set(member.id, requestText ? [] : [...mine, { text: phrase, at: t }].slice(-RECENT_KEEP))
+      recent.set(memberId, requestText ? [] : [...mine, { text: phrase, at: t }].slice(-RECENT_KEEP))
     }
-    if (!requestText) return { data: { request: null } }
+    if (!requestText) return null
 
-    if (!requestLimit(member.id)) throw new HttpError(429, 'That’s a lot of wishes. Give Genie a few minutes.', 'rate_limited')
+    if (!requestLimit(memberId)) throw new HttpError(429, 'That’s a lot of wishes. Give Genie a few minutes.', 'rate_limited')
     if (pending.length >= MAX_PENDING) throw new HttpError(429, 'Genie already has a lot to do. Try again in a moment.', 'busy')
-    pending.push({ text: requestText, memberId: member.id })
+    pending.push({ text: requestText, memberId })
     if (job) job.abort() // runQueue restarts with this request included
     else void runQueue()
-    return { data: { request: requestText } }
+    return requestText
+  }
+
+  app.post('/say', async (request) => {
+    const member = await requireMember(request)
+    const body = (request.body ?? {}) as { text?: unknown; typed?: unknown }
+    const request_ = await handlePhrase(member.id, typeof body.text === 'string' ? body.text : '', body.typed === true)
+    return { data: { request: request_ } }
+  })
+
+  // --- live listening ---
+  // The page opens this socket, sends {type:'hello', token} first, then binary
+  // audio frames. It gets back {type:'ready'}, {type:'heard', text} as words
+  // come in, {type:'phrase', text, request} when a phrase ends, and
+  // {type:'error', code, message} before a close.
+  const streams = new Map<string, { close: () => void }>() // one per member
+  const audioLimit = new Map<string, { hourStart: number; bytes: number }>()
+
+  app.get('/listen', { websocket: true }, (socket, request) => {
+    const send = (message: object) => {
+      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
+    }
+    const fail = (code: string, message: string) => {
+      send({ type: 'error', code, message })
+      socket.close(1008, code)
+    }
+    if (!originAllowed(request.headers.origin)) return fail('origin', 'Origin not allowed')
+    if (!deps.speech) return fail('unavailable', 'Genie can’t listen right now (no speech service is set up).')
+
+    let memberId: string | null = null
+    let stream: ReturnType<SpeechProvider> | null = null
+    const helloTimer = setTimeout(() => fail('login_required', 'Sign in to talk to Genie'), 10_000)
+    const close = () => {
+      clearTimeout(helloTimer)
+      stream?.close()
+      stream = null
+      if (memberId && streams.get(memberId)?.close === close) streams.delete(memberId)
+    }
+
+    socket.on('message', (data: Buffer, isBinary: boolean) => {
+      if (!isBinary) {
+        if (memberId) return
+        let token = ''
+        try {
+          const hello = JSON.parse(data.toString()) as { type?: string; token?: unknown }
+          if (hello.type === 'hello' && typeof hello.token === 'string') token = hello.token
+        } catch {
+          // fall through: no token
+        }
+        clearTimeout(helloTimer)
+        if (!token) return fail('login_required', 'Sign in to talk to Genie')
+        deps.verifyMember(token).then(
+          (member) => {
+            if (socket.readyState !== socket.OPEN) return
+            if (member === 'pending') return fail('pending_approval', 'Your account is waiting for approval')
+            if (!member) return fail('login_required', 'Sign in to talk to Genie')
+            streams.get(member.id)?.close() // a member listens from one place at a time
+            if (streams.size >= MAX_STREAMS) return fail('busy', 'Too many people are talking to Genie right now. Try again soon.')
+            memberId = member.id
+            streams.set(member.id, { close })
+            const id = member.id
+            stream = deps.speech!({
+              onHeard: (text) => send({ type: 'heard', text }),
+              onPhrase: (text) => {
+                send({ type: 'heard', text: '' })
+                handlePhrase(id, text, false).then(
+                  (made) => send({ type: 'phrase', text, request: made }),
+                  (err) => send({ type: 'notice', message: err instanceof HttpError ? err.message : 'Genie didn’t catch that.' }),
+                )
+              },
+              onClose: () => {},
+            })
+            send({ type: 'ready' })
+          },
+          () => fail('unavailable', 'Can’t check your sign-in right now.'),
+        )
+        return
+      }
+      if (!memberId || !stream) return
+      const t = now()
+      const used = audioLimit.get(memberId)
+      const window = used && t - used.hourStart < 60 * 60_000 ? used : { hourStart: t, bytes: 0 }
+      window.bytes += data.length
+      audioLimit.set(memberId, window)
+      if (window.bytes > AUDIO_SECONDS_PER_HOUR * BYTES_PER_SECOND) return fail('rate_limited', 'Genie has listened to a lot from you this hour. Take a break and come back.')
+      stream.send(new Uint8Array(data.buffer, data.byteOffset, data.length))
+    })
+    socket.on('close', close)
+    socket.on('error', close)
   })
 
   app.addHook('onClose', async () => {
+    for (const s of [...streams.values()]) s.close()
     for (const raw of clients) raw.end()
     clients.clear()
   })
