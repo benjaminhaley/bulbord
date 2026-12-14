@@ -25,6 +25,9 @@
     --red-bg: #fdecec;
     --green: #2e7d32;
     --green-bg: #edf6ee;
+    --yellow: #f9a825;
+    --yellow-bg: #fff8e1;
+    --yellow-ink: #8a5a00;
     --accent: #3f51b5;
     --track: #e8e8ec;
   }
@@ -59,6 +62,8 @@
   .goal-row input.title-field { flex: 1; min-width: 0; padding: 4px 8px; margin-left: -8px; font-weight: 500; }
   .goal-row .name { flex: 1; min-width: 0; font-size: 1rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card.due .goal-row .name { color: var(--red); }
+  .card.behind { border-left-color: var(--yellow); background: var(--yellow-bg); }
+  .card.behind .goal-row .name { color: var(--yellow-ink); }
   .card.open .goal-row .name { white-space: normal; }
   .goal-body { padding: 0 16px 8px 16px; display: grid; gap: 14px; }
   .goal-body.opening { animation: unfold 160ms ease-out; }
@@ -157,6 +162,8 @@
   .setting .weekdays label:has(input:checked) { background: var(--accent); border-color: var(--accent); color: #fff; }
   .setting .weekdays input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
   .donut { position: relative; flex: none; width: 40px; height: 40px; display: inline-grid; place-items: center; }
+  .streak { flex: none; width: 28px; height: 28px; margin-right: -4px; display: inline-block; }
+  .streak svg { display: block; width: 100%; height: 100%; }
   .donut svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .donut span { position: relative; font-size: 0.6875rem; font-weight: 500; }
   label { font-size: 0.75rem; color: var(--muted); display: grid; gap: 4px; }
@@ -331,7 +338,10 @@
   // chosen days), rounded, and counts in full if it reached more. What counts:
   // a plan's or progress goal's dates (one per day), a check-in's Yes days on
   // its chosen days, every Yes to an every-few-hours goal.
-  function scoreOf(goal) {
+  // The calendar periods a goal is counted in, oldest first, back `count` of
+  // them or to when it started, each with what it reached (hits) and aims for.
+  // Shared by the score (the last 8 weeks) and the streak (back to the start).
+  function periodsOf(goal, count) {
     var type = goal.type, P = goal.target_period_days || 7, N = goal.target_count || 1
     var daily = type === 'checkin'
     var eligible = function (iso) { return !daily || goal.weekdays.indexOf(parseIso(iso).getDay()) !== -1 }
@@ -340,7 +350,6 @@
     var answeredToday = daily && eligible(todayIso()) && goal.entries.some(function (e) { return e.date === todayIso() })
     var start = startedIso(goal), end = daily && !answeredToday ? daysAgoIso(1) : todayIso()
     if (end < start) return null
-    var count = P === 365 ? 2 : Math.max(1, Math.round(WINDOW_DAYS / P))
     var periods = [], k, ps = periodStart(end, P)
     for (k = 0; k < count && periodEnd(ps, P) >= start; k++) {
       var pe = periodEnd(ps, P), from = ps < start ? start : ps, to = pe > end ? end : pe
@@ -355,13 +364,20 @@
       if (type !== 'often') { if (seen[e.date]) return; seen[e.date] = true }
       for (var i = periods.length - 1; i >= 0; i--) if (e.date >= periods[i].from) { periods[i].hits++; break }
     })
-    var done = 0, total = 0
     periods.forEach(function (p) {
       p.aim = Math.max(p.full ? Math.round((N * p.days) / p.full) : 0, Math.min(p.hits, N))
       p.got = Math.min(p.hits, p.aim)
-      done += p.got
-      total += p.aim
     })
+    return { periods: periods, start: start, end: end, byDate: byDate, eligible: eligible, daily: daily, P: P, N: N }
+  }
+
+  function scoreOf(goal) {
+    var type = goal.type, P = goal.target_period_days || 7
+    var walk = periodsOf(goal, P === 365 ? 2 : Math.max(1, Math.round(WINDOW_DAYS / P)))
+    if (!walk) return null
+    var N = walk.N, daily = walk.daily, eligible = walk.eligible, byDate = walk.byDate, start = walk.start, end = walk.end
+    var periods = walk.periods, done = 0, total = 0
+    periods.forEach(function (p) { done += p.got; total += p.aim })
     periods = periods.filter(function (p) { return p.aim > 0 })
     if (!total) return null
 
@@ -394,6 +410,58 @@
       (byDay ? 'Each group is one ' + PERIOD[0] + ', oldest on the left, with a mark for each day: green Yes, red No, gray unanswered.'
         : 'Each group is one ' + PERIOD[0] + ', oldest on the left, with a mark for each one it aims for, green when reached.')
     return { value: percent(done, total), marks: marks, byDay: byDay, cadence: cadence, detail: detail }
+  }
+  // The streak: how many times in a row the goal was met, counting back from
+  // now. A check-in that aims for every chosen day counts days (Yes in a row);
+  // every other goal counts periods that reached their aim. The one still
+  // open (this period not yet met, or the day being asked about) doesn't break
+  // it. `of` is what fills the square: the score's 8 weeks in the same units
+  // (8 for a weekly goal, 56 for every day, 16 for two days a week).
+  function streakOf(goal) {
+    var P = goal.target_period_days || 7, N = goal.target_count || 1
+    var walk = periodsOf(goal, Infinity)
+    var byDay = goal.type === 'checkin' && N >= maxTarget('checkin', goal.weekdays, P)
+    var of = byDay ? goal.weekdays.length * Math.round(WINDOW_DAYS / 7) : P === 365 ? 2 : Math.max(1, Math.round(WINDOW_DAYS / P))
+    var count = 0, i
+    if (walk && byDay) {
+      var first = true
+      for (var d = walk.end; d >= walk.start; d = addDays(d, -1)) {
+        if (!walk.eligible(d)) continue
+        var e = walk.byDate[d], outcome = e ? e.outcome : null
+        if (outcome === 'kept') count++
+        else if (!(first && !e)) break
+        first = false
+      }
+    } else if (walk) {
+      for (i = walk.periods.length - 1; i >= 0; i--) {
+        var p = walk.periods[i]
+        var open = i === walk.periods.length - 1 && p.to === walk.end && p.to !== periodEnd(p.start, P)
+        if (open ? p.hits >= N : p.aim > 0 && p.got >= p.aim) count++
+        else if (open || p.aim === 0) continue
+        else break
+      }
+    }
+    var unit = byDay ? ['day', 'days'] : PERIOD_ONE[P]
+    return { count: count, of: of, unit: unit }
+  }
+  // The streak as a square of dots, the same size for every goal: as many
+  // slots as `of`, filled bottom-up for each one in the streak, so how full it
+  // is shows the streak against the score's 8 weeks.
+  function streakSquare(streak) {
+    var cols = Math.ceil(Math.sqrt(streak.of)), rows = Math.ceil(streak.of / cols)
+    var filled = Math.min(streak.count, streak.of), cell = 36 / cols, r = cell * 0.36
+    var label = streak.count ? 'Streak: ' + streak.count + ' ' + plural(streak.count, streak.unit) + ' in a row' : 'No streak yet'
+    var node = el('span', { class: 'streak', role: 'img', 'aria-label': label, title: label })
+    var dots = ''
+    for (var k = 0; k < streak.of; k++) {
+      // Slot 0 is bottom-left; fill rises row by row. A short top row is centered.
+      var row = rows - 1 - Math.floor(k / cols), col = k % cols
+      var inRow = Math.min(cols, streak.of - Math.floor(k / cols) * cols)
+      var cx = (cols - inRow) * cell / 2 + col * cell + cell / 2, cy = (36 - rows * cell) + row * cell + cell / 2
+      dots += '<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + r.toFixed(2) + '" fill="' + (k < filled ? 'var(--accent)' : 'var(--track)') + '"/>'
+    }
+    node.innerHTML = '<svg viewBox="0 0 36 36">' + dots + '</svg>'
+    return node
   }
   // A check-in's days to record in the last 8 weeks (since the goal started,
   // if that's sooner), newest first, each with
@@ -472,7 +540,9 @@
   // Today is at the top on a chosen day, to answer early (2026-11-19, Ben);
   // it's never asked about or red, and counts once answered.
   function dayHistory(goal) {
-    var days = recordDays(goal).slice(dayToRecord(goal) ? 1 : 0)
+    // The day being asked about is listed too (2026-12-14, Ben: leaving it out
+    // read as a jump from Thursday to Monday).
+    var days = recordDays(goal)
     var today = todayIso()
     if (goal.weekdays.indexOf(parseIso(today).getDay()) !== -1) {
       days.unshift({ date: today, ago: 0, entry: goal.entries.filter(function (e) { return e.date === today })[0] || null })
@@ -676,6 +746,30 @@
   }
 
   function isDue(goal) { return TYPES[goal.type].isDue(goal) }
+  // Yellow (2026-12-14, Ben: a weekly playdate on day 4 of the week that
+  // hasn't happened yet): not red, not a day-by-day goal, more than halfway
+  // through this period, and short of its goal for it. A plan already on the
+  // calendar inside this period counts as done. A goal that started inside
+  // this period aims for its share by days, like the score.
+  function isBehind(goal) {
+    if (goal.type === 'checkin' || isDue(goal)) return false
+    var P = goal.target_period_days || 7, N = goal.target_count || 1, today = todayIso()
+    var ps = periodStart(today, P), pe = periodEnd(ps, P)
+    var length = dayNumber(pe) - dayNumber(ps) + 1
+    if (2 * (dayNumber(today) - dayNumber(ps) + 1) <= length) return false
+    var start = startedIso(goal), from = start > ps ? start : ps
+    var aim = from === ps ? N : Math.round((N * (dayNumber(pe) - dayNumber(from) + 1)) / length)
+    if (!aim) return false
+    var last = goal.type === 'plan' ? pe : today, seen = {}, hits = 0
+    goal.entries.forEach(function (e) {
+      if (e.date < from || e.date > last) return
+      if (goal.type === 'often') { if (e.outcome === 'kept') hits++; return }
+      if (!seen[e.date]) { seen[e.date] = true; hits++ }
+    })
+    return hits < aim
+  }
+  // Red (something to do now), yellow (behind this period) or green.
+  function statusOf(goal) { return isDue(goal) ? 'due' : isBehind(goal) ? 'behind' : 'ok' }
 
   // Lists show the full date, year included when it isn't this one.
   function fullDateLabel(iso) {
@@ -729,7 +823,7 @@
   function sortedGoals() {
     var ranked = goals.map(function (goal) {
       var score = scoreOf(goal)
-      return { goal: goal, rank: isDue(goal) ? 0 : 1, score: score ? score.value : -1 }
+      return { goal: goal, rank: { due: 0, behind: 1, ok: 2 }[statusOf(goal)], score: score ? score.value : -1 }
     })
     ranked.sort(function (a, b) {
       if (a.rank !== b.rank) return a.rank - b.rank
@@ -802,10 +896,11 @@
   // its header; tapping it again folds it back. Holding it edits the title.
   function renderGoal(goal) {
     var open = openId === goal.id
-    var score = scoreOf(goal)
-    return el('div', { class: 'card goal' + (isDue(goal) ? ' due' : '') + (open ? ' open' : '') }, [
+    var score = scoreOf(goal), streak = streakOf(goal)
+    var status = statusOf(goal)
+    return el('div', { class: 'card goal' + (status === 'ok' ? '' : ' ' + status) + (open ? ' open' : '') }, [
       titleEditing === goal.id
-        ? el('div', { class: 'goal-row' }, [titleField(goal), donut(score)])
+        ? el('div', { class: 'goal-row' }, [titleField(goal), streakSquare(streak), donut(score)])
         : holdable(el('button', { class: 'goal-row', type: 'button', 'aria-expanded': String(open), onclick: function () {
             openId = open ? null : goal.id
             titleEditing = null
@@ -815,7 +910,7 @@
             scoreInfoOpen = false
             justOpened = !open
             render()
-          } }, [el('span', { class: 'name', text: goal.name }), donut(score)]), function () {
+          } }, [el('span', { class: 'name', text: goal.name }), streakSquare(streak), donut(score)]), function () {
             justOpened = openId !== goal.id
             openId = goal.id
             historyOpen = false

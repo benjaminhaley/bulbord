@@ -88,6 +88,32 @@ bar, a few words on the cadence: "10× a week", "5 days a week", "Every Sun,
 Mon", "2× a year"; tapping the bar still gives the full explanation. A
 check-in's History lists its days back 8 weeks or to when it started.
 
+### The streak
+
+(2026-12-14, Ben.) How many times in a row the goal was met, counting back
+from now (`streakOf`, sharing the score's period walk `periodsOf`, but going
+back to when the goal started rather than 8 weeks). A check-in that aims for
+every chosen day counts days (Yes in a row; a No or an older blank ends it);
+every other goal counts periods that reached their aim. The one still open
+(this period not yet met, or the day being asked about) doesn't break it.
+
+It's drawn next to the ring as a square of dots, the same size for every goal
+(`streakSquare`). The square holds the score's 8 weeks in the streak's units:
+8 dots for a weekly goal, 56 for every day, 16 for two days a week, 4 for every
+2 weeks, 2 for a yearly goal. Dots fill bottom-up, so how full the square is
+shows the streak against 8 weeks; past that it's simply full. Same blue as the
+ring; the exact count is its label (hover / screen reader).
+
+### Yellow
+
+(2026-12-14, Ben: a weekly playdate on day 4 of the week that hasn't happened
+yet.) A goal that isn't red, isn't a check-in, is more than halfway through
+its current period (day 4 of a Sunday–Saturday week) and hasn't reached its
+goal for that period yet (`isBehind`). A plan dated later inside the period
+counts as done. A goal that started inside the period aims for its share by
+days, like the score. Shown as a yellow bar and title; nothing else on the
+card changes.
+
 ## Behavior
 
 - Members only: needs a normal, approved Bulbord sign-in. Every query is
@@ -98,7 +124,7 @@ check-in's History lists its days back 8 weeks or to when it started.
   Sebrin, Fun trip, Hang with a friend. The header + adds a goal (title,
   description, when it asks and its setting, the goal) at the top of the list.
 - The list is one line per goal (2026-11-05, Ben: "basically one line"): a
-  red or green bar, the title, and the score as a ring, filled to the percent
+  red, yellow or green bar, the title, the streak square, and the score as a ring, filled to the percent
   in one neutral blue (red and green only ever mean the status).
 - Tapping a goal's line expands that card in place (one at a time), the line
   staying on top as its header; tapping it again folds it back. Its order holds
@@ -134,7 +160,7 @@ check-in's History lists its days back 8 weeks or to when it started.
   - History, folded away as "History (N)". A plan's entries have a
     tap-to-edit date and note and a small ✕, and an "Add a past date"; its
     upcoming one is at the top. A day-by-day goal lists every day with its
-    Yes / No (tap the chosen one again to clear it) and note. Every few hours
+    Yes / No (the day being asked about included, 2026-12-14) (tap the chosen one again to clear it) and note. Every few hours
     and progress list one row per period of the goal (a week, Sunday to
     Saturday, for "a week"), newest first, back to when it started, answered
     or not, each with its answers (date, time for every few hours, note, ✕)
@@ -184,7 +210,7 @@ question was simplified on one type and missed on the others:
 
 - Red and the score are derived on the page in the viewer's time zone, which
   sends its `today` with each new entry so the server's date rules match.
-- Order (2026-11-19, Ben): red first, then green; within each, lowest score
+- Order (2026-11-19, Ben; yellow added 2026-12-14): red first, then yellow, then green; within each, lowest score
   first (nothing to score yet at the top of its group), then alphabetically.
   There's no intro text above the list.
 - Dates in lists include the year when it isn't this one.
