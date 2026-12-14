@@ -1,5 +1,6 @@
 import {
   IonActionSheet,
+  IonAlert,
   IonBackButton,
   IonButton,
   IonButtons,
@@ -22,7 +23,19 @@ import { track } from '../analytics/api'
 import { InlineImageEditor } from '../edit-history/InlineField'
 import { factLineStyle } from '../theme/layout'
 import { Avatar } from '../uploads/Avatar'
-import { deleteEvent, deleteEventSeries, fetchDeletableSeries, fetchEvent, updateEvent, type Event, type SeriesDate } from './api'
+import {
+  applyEditToLaterDates,
+  deleteEvent,
+  deleteEventSeries,
+  fetchDeletableSeries,
+  fetchEvent,
+  fetchLaterSeriesDates,
+  updateEvent,
+  type Event,
+  type SeriesDate,
+  type SeriesEditField,
+} from './api'
+import { changedSeriesFields, describeSeriesFields } from './seriesEdit'
 import { CommentsSection } from './CommentsSection'
 import { localTiming } from '../timezone'
 import type { EventBodyDraft } from './EventBody'
@@ -71,6 +84,12 @@ export function EventDetailPage() {
   // than this one date.
   const [series, setSeries] = useState<SeriesDate[]>([])
   const [retryOpen, setRetryOpen] = useState(false)
+  // Feedback #193: this date's later dates, looked up when editing starts
+  // (before a changed title stops matching them), and the offer after a save
+  // to copy the changed fields onto them.
+  const [laterDates, setLaterDates] = useState<SeriesDate[]>([])
+  const [seriesOffer, setSeriesOffer] = useState<{ eventId: string; fields: SeriesEditField[]; dates: SeriesDate[] } | null>(null)
+  const [seriesToast, setSeriesToast] = useState<string | null>(null)
 
   async function remove() {
     if (!event || !window.confirm('Delete this event?')) return
@@ -95,6 +114,23 @@ export function EventDetailPage() {
     setImage(event.image_url && event.thumbnail_url ? { image_url: event.image_url, thumbnail_url: event.thumbnail_url } : null)
     setSaveError(null)
     setEditing(true)
+    setLaterDates([])
+    fetchLaterSeriesDates(event.id)
+      .then(setLaterDates)
+      .catch(() => {})
+  }
+
+  async function applyToLaterDates(offer: { eventId: string; fields: SeriesEditField[]; dates: SeriesDate[] }) {
+    try {
+      const count = await applyEditToLaterDates(
+        offer.eventId,
+        offer.dates.map((d) => d.id),
+        offer.fields,
+      )
+      setSeriesToast(`Updated ${count} later date${count === 1 ? '' : 's'}`)
+    } catch {
+      setSeriesToast('Couldn’t update the later dates')
+    }
   }
 
   function cancelEditing() {
@@ -122,10 +158,12 @@ export function EventDetailPage() {
         image_url: image?.image_url ?? null,
         thumbnail_url: image?.thumbnail_url ?? null,
       })
+      const fields = changedSeriesFields(event, updated)
       setEvent(updated)
       setEditing(false)
       setDraft(null)
-      setSavedToast(true)
+      if (fields.length > 0 && laterDates.length > 0) setSeriesOffer({ eventId: updated.id, fields, dates: laterDates })
+      else setSavedToast(true)
     } catch {
       setSaveError('Could not save changes')
     } finally {
@@ -290,6 +328,30 @@ export function EventDetailPage() {
         />
       )}
       <IonToast isOpen={savedToast} onDidDismiss={() => setSavedToast(false)} message="Saved" duration={1500} />
+      <IonToast isOpen={seriesToast !== null} onDidDismiss={() => setSeriesToast(null)} message={seriesToast ?? ''} duration={2000} />
+      {/* Mounted unconditionally (see the action sheet below): offered after a
+          save that changed something its later dates could share. */}
+      <IonAlert
+        isOpen={seriesOffer !== null}
+        header="Apply to the later dates too?"
+        message={
+          seriesOffer
+            ? `Saved. Change the ${describeSeriesFields(seriesOffer.fields)} on the ${seriesOffer.dates.length} later date${seriesOffer.dates.length === 1 ? '' : 's'} in this series too? (${seriesOffer.dates
+                .map((d) => new Date(`${localTiming({ ...d, start_time: null }).date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))
+                .join(', ')})`
+            : ''
+        }
+        buttons={[
+          { text: 'Just this date', role: 'cancel' },
+          {
+            text: seriesOffer && seriesOffer.dates.length > 1 ? `Apply to all ${seriesOffer.dates.length}` : 'Apply',
+            handler: () => {
+              if (seriesOffer) void applyToLaterDates(seriesOffer)
+            },
+          },
+        ]}
+        onDidDismiss={() => setSeriesOffer(null)}
+      />
       {/* Unconditionally mounted, buttons computed fresh each render — same
           fix as FeedbackPage.tsx's own documented feedback #142 gotcha: an
           IonActionSheet nested inside a conditional branch that can

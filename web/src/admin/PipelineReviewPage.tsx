@@ -30,6 +30,8 @@ import { factLineStyle, sectionDividerStyle } from '../theme/layout'
 import {
   approvePipelineEvent,
   approvePipelineRejectedCandidate,
+  approveProposedSource,
+  dismissProposedSource,
   editPipelineEvent,
   editPipelineRejectedCandidate,
   fetchPipelineReview,
@@ -44,6 +46,7 @@ import {
   type PipelineEditableFields,
   type PipelineKeptCandidate,
   type PipelineSourceFailure,
+  type PipelineProposedSource,
   type PipelineRejectedCandidate,
   type PipelineRetryResult,
 } from './api'
@@ -356,6 +359,65 @@ function SourceFailuresList({ failures }: { failures: PipelineSourceFailure[] })
   )
 }
 
+// Sources found from member photo posts, waiting on a decision (feedback #196:
+// "run it by me first"). Approve = the weekly run starts crawling it;
+// Dismiss = it stays off and its crawled upcoming events go.
+function ProposedSourcesList({
+  sources,
+  busyId,
+  onDecide,
+}: {
+  sources: PipelineProposedSource[]
+  busyId: string | null
+  onDecide: (source: PipelineProposedSource, approve: boolean) => void
+}) {
+  return (
+    <IonList>
+      <IonListHeader>
+        <IonLabel>Proposed sources ({sources.length})</IonLabel>
+      </IonListHeader>
+      {sources.map((s) => (
+        <IonItem key={s.id}>
+          <IonLabel className="ion-text-wrap">
+            <h2>{s.name}</h2>
+            <p style={{ wordBreak: 'break-word' }}>
+              <a href={s.url} target="_blank" rel="noreferrer">
+                {s.url}
+              </a>
+            </p>
+            {s.found_from.length > 0 && (
+              <p>
+                Found from{' '}
+                {s.found_from.map((f, i) => (
+                  <span key={f.event_id}>
+                    {i > 0 ? ', ' : ''}
+                    <a href={`/events/${f.event_id}`}>{f.title}</a>
+                    {f.posted_by_name ? ` (posted by ${f.posted_by_name})` : ''}
+                  </span>
+                ))}
+              </p>
+            )}
+            {s.upcoming_sourced_count > 0 && (
+              <p>
+                {s.upcoming_sourced_count} upcoming event{s.upcoming_sourced_count === 1 ? '' : 's'} from crawling it, removed if
+                dismissed
+              </p>
+            )}
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <IonButton size="small" fill="outline" disabled={busyId === s.id} onClick={() => onDecide(s, true)}>
+                Approve
+              </IonButton>
+              <IonButton size="small" fill="outline" color="danger" disabled={busyId === s.id} onClick={() => onDecide(s, false)}>
+                Dismiss
+              </IonButton>
+            </div>
+          </IonLabel>
+        </IonItem>
+      ))}
+    </IonList>
+  )
+}
+
 // Pipeline Review (feedback #138, 2026-09-06; extended to a real gate + full
 // checklist 2026-09-06 v2 after Ben's first live look): a candidate that
 // fails a check is held back until fixed or explicitly Approved — a clean
@@ -389,6 +451,7 @@ export function PipelineReviewPage() {
   }, [location.pathname, location.search])
   const [runStartedAt, setRunStartedAt] = useState<string | null>(null)
   const [sourceFailures, setSourceFailures] = useState<PipelineSourceFailure[]>([])
+  const [proposedSources, setProposedSources] = useState<PipelineProposedSource[]>([])
   const [kept, setKept] = useState<PipelineKeptCandidate[]>([])
   const [rejected, setRejected] = useState<PipelineRejectedCandidate[]>([])
   const [loading, setLoading] = useState(true)
@@ -405,6 +468,7 @@ export function PipelineReviewPage() {
     fetchPipelineReview(true, scope, recheck)
       .then((data) => {
         setSourceFailures(data.sourceFailures)
+        setProposedSources(data.proposedSources)
         setKept(data.kept)
         setRejected(data.rejected)
         setRunStartedAt(data.runStartedAt)
@@ -812,6 +876,19 @@ export function PipelineReviewPage() {
         {!loading && !error && (
           <>
             <hr style={sectionDividerStyle} />
+            {proposedSources.length > 0 && (
+              <ProposedSourcesList
+                sources={proposedSources}
+                busyId={busyId}
+                onDecide={(source, approve) =>
+                  runAction(
+                    source.id,
+                    () => (approve ? approveProposedSource(source.id) : dismissProposedSource(source.id)),
+                    approve ? `${source.name} will be checked every week` : `${source.name} dismissed`,
+                  )
+                }
+              />
+            )}
             {sourceFailures.length > 0 && <SourceFailuresList failures={sourceFailures} />}
             <IonAccordionGroup multiple value={['needs-review']}>
               <IonAccordion value="needs-review">

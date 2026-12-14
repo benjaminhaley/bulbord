@@ -27,7 +27,7 @@ describe('registerDiscoveredEventSource', () => {
     vi.resetModules()
   })
 
-  it('inserts a new event_sources row and an events_log entry when the URL is not already known, and returns its id', async () => {
+  it('inserts a new, proposed (turned-off) event_sources row and an events_log entry when the URL is not already known, and returns its id', async () => {
     selectResults.push([]) // no existing source at this URL
     const { registerDiscoveredEventSource } = await import('./source-registration.js')
 
@@ -40,7 +40,8 @@ describe('registerDiscoveredEventSource', () => {
         name: 'Hawthorne Scholastic Academy',
         url: 'https://hawthorne.example/events',
         type: 'website',
-        isActive: true,
+        isActive: false,
+        proposedAt: expect.any(Date),
       }),
     )
     expect(insertCalls[1]).toEqual(

@@ -175,6 +175,23 @@ describe('renderPipelineReviewHtml', () => {
     expect(html).toContain("<strong>Nature Museum</strong> — Couldn't read the source page")
   })
 
+  it('lists proposed sources waiting for a decision (feedback #196)', () => {
+    const html = renderPipelineReviewHtml({
+      runDate: new Date('2026-12-16T12:00:00Z'),
+      kept: [],
+      rejected: [],
+      webUrl: 'https://example.com',
+      proposedSources: [{ name: 'Metro <Chicago>', url: 'https://metrochicago.com/' }],
+    })
+    expect(html).toContain('<strong>1</strong> proposed source to approve or dismiss')
+    expect(html).toContain('<strong>Metro &lt;Chicago&gt;</strong> — https://metrochicago.com/')
+  })
+
+  it('omits the proposed-sources line when there are none', () => {
+    const html = renderPipelineReviewHtml({ runDate: new Date('2026-12-16T12:00:00Z'), kept: [], rejected: [], webUrl: 'https://example.com' })
+    expect(html).not.toContain('proposed source')
+  })
+
   it('omits the failures section when every source checked fine', () => {
     const html = renderPipelineReviewHtml({ runDate: new Date('2026-09-23T12:00:00Z'), kept: [], rejected: [], webUrl: 'https://example.com' })
     expect(html).not.toContain('failed to check')

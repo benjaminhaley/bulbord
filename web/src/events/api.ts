@@ -529,6 +529,33 @@ export async function fetchDeletableSeries(id: string): Promise<SeriesDate[]> {
   return body.data
 }
 
+// "Apply to the later dates too" (feedback #193): this date's later dates in
+// its series, for any member (editing is universal), fetched before a save so
+// a changed title still finds them.
+export async function fetchLaterSeriesDates(id: string): Promise<SeriesDate[]> {
+  const response = await fetch(`${API_URL}/events/${id}/series/later`, { headers: authHeaders() })
+  if (!response.ok) {
+    throw new Error(`Failed to fetch series: ${response.status}`)
+  }
+  const body = (await response.json()) as { data: SeriesDate[] }
+  return body.data
+}
+
+export type SeriesEditField = 'title' | 'description' | 'location_name' | 'address' | 'source_url' | 'topic' | 'image'
+
+export async function applyEditToLaterDates(id: string, eventIds: string[], fields: SeriesEditField[]): Promise<number> {
+  const response = await fetch(`${API_URL}/events/${id}/series/apply-edit`, {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event_ids: eventIds, fields }),
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to update the later dates: ${response.status}`)
+  }
+  const body = (await response.json()) as { data: { updated_count: number } }
+  return body.data.updated_count
+}
+
 export async function deleteEventSeries(id: string): Promise<void> {
   const response = await fetch(`${API_URL}/events/${id}/series`, {
     method: 'DELETE',

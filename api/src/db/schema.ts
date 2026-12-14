@@ -35,6 +35,11 @@ export const eventSources = pgTable('event_sources', {
   // (feedback #179) — the pipeline's distanceCheck passes them anyway, for a
   // destination worth the trip (Lincoln Park Zoo, the Nature Museum).
   distanceExempt: boolean('distance_exempt').notNull().default(false),
+  // Proposed, waiting on an admin (feedback #196, 2026-12-14): a source found
+  // from a member's photo post is saved turned off with this set, and shown in
+  // Pipeline Review until approved (turned on) or dismissed (left off). Either
+  // decision clears it. See proposed-sources.ts.
+  proposedAt: timestamp('proposed_at', { withTimezone: true }),
   notes: text('notes'),
   ...timestamps,
 })

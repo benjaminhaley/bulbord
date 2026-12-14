@@ -411,6 +411,18 @@ export interface PipelineSourceFailure {
   resolved: boolean
 }
 
+// A source found from a member's photo post, waiting for Approve / Dismiss
+// (feedback #196). Listed whatever window the page shows.
+export interface PipelineProposedSource {
+  id: string
+  name: string
+  url: string
+  proposed_at: string
+  found_from: { event_id: string; title: string; posted_by_name: string | null }[]
+  // Upcoming events that came from crawling it, removed on Dismiss.
+  upcoming_sourced_count: number
+}
+
 // scope defaults to 'latest_run' — exactly what the digest email itself
 // describes (Ben: "each pipeline review should be fixed on just that
 // pipeline"), via the same startedAt scoping the email uses. 'all' is the
@@ -424,6 +436,7 @@ export async function fetchPipelineReview(
 ): Promise<{
   runStartedAt: string | null
   sourceFailures: PipelineSourceFailure[]
+  proposedSources: PipelineProposedSource[]
   kept: PipelineKeptCandidate[]
   rejected: PipelineRejectedCandidate[]
 }> {
@@ -440,11 +453,16 @@ export async function fetchPipelineReview(
     data: {
       run_started_at: string | null
       source_failures: PipelineSourceFailure[]
+      proposed_sources: PipelineProposedSource[]
       kept: PipelineKeptCandidate[]
       rejected: PipelineRejectedCandidate[]
     }
   }
-  return { runStartedAt: body.data.run_started_at, sourceFailures: body.data.source_failures, kept: body.data.kept, rejected: body.data.rejected }
+  return {
+    runStartedAt: body.data.run_started_at,
+    sourceFailures: body.data.source_failures,
+    proposedSources: body.data.proposed_sources ?? [],
+    kept: body.data.kept, rejected: body.data.rejected }
 }
 
 async function postPipelineAction(path: string, body?: object): Promise<void> {
@@ -455,6 +473,9 @@ async function postPipelineAction(path: string, body?: object): Promise<void> {
   })
   await throwOnError(response, 'Failed to update')
 }
+
+export const approveProposedSource = (sourceId: string) => postPipelineAction(`/admin/event-sources/${sourceId}/approve`)
+export const dismissProposedSource = (sourceId: string) => postPipelineAction(`/admin/event-sources/${sourceId}/dismiss`)
 
 // Three fundamental actions (Ben's own framing) — Approve/Reject change
 // publish state; Edit only ever corrects data and re-scores checks.

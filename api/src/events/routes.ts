@@ -32,6 +32,8 @@ import { getPipelineReviewCandidatesForRecheck, recheckReviewPath, retryPipeline
 import { sendRetryResult } from './retry-response.js'
 import { chicagoWallClock, timesFromChicagoWallClock, timesFromFields } from '../timezone.js'
 import { blockSeries, findUpcomingSeries } from './series.js'
+import { applyEditToLaterDates } from './series-edit.js'
+import { isSeriesEditField } from './series-edit-fields.js'
 import { expandRecurrence, isRecurrencePattern, RECURRENCE_PATTERNS, type RecurrencePattern } from './recurrence.js'
 import {
   interestedCountExpr,
@@ -736,6 +738,33 @@ export async function eventsRoutes(app: FastifyInstance) {
     ])
 
     return reply.send({ data: { deleted_count: ids.length } })
+  })
+
+  // "Apply to the later dates too" (feedback #193, series-edit.ts). Any member
+  // can edit, so any member can list a date's later dates (unlike the delete
+  // GET above, which needs delete rights on every one).
+  app.get('/events/:id/series/later', { preHandler: requireAuth }, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const series = await findUpcomingSeries(id)
+    return reply.send({
+      data: series
+        .filter((e) => e.id !== id)
+        .map((e) => ({ id: e.id, title: e.title, start_date: e.startDate, starts_at: e.startsAt.toISOString(), all_day: e.allDay })),
+    })
+  })
+
+  app.post('/events/:id/series/apply-edit', { preHandler: requireAuth }, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const body = (request.body ?? {}) as { event_ids?: unknown; fields?: unknown }
+    if (!Array.isArray(body.event_ids) || !body.event_ids.every((v) => typeof v === 'string') || body.event_ids.length > 200) {
+      return reply.code(400).send({ error: { message: 'event_ids must be a list of event ids' } })
+    }
+    if (!Array.isArray(body.fields) || !body.fields.every(isSeriesEditField)) {
+      return reply.code(400).send({ error: { message: 'fields must be some of: title, description, location_name, address, source_url, topic, image' } })
+    }
+    const result = await applyEditToLaterDates(id, body.event_ids as string[], body.fields, request.currentUser!.id)
+    if ('error' in result) return reply.code(404).send({ error: { message: 'Event not found' } })
+    return reply.send({ data: { updated_count: result.updatedIds.length } })
   })
 
   app.put('/events/:id/interest', { preHandler: requireAuth }, async (request, reply) => {

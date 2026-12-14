@@ -33,6 +33,7 @@ import {
   resourceActiveEventSources,
   type ResourceReport,
 } from '../events/resourcing.js'
+import { approveProposedSource, dismissProposedSource, listProposedSources } from '../events/proposed-sources.js'
 import { sendTestNewsletterEmail } from '../newsletter/service.js'
 import { impersonateUser } from './impersonation.js'
 import { approveMember } from '../auth/signup-approval.js'
@@ -332,10 +333,20 @@ export async function adminRoutes(app: FastifyInstance) {
     const failures = runStartedAt
       ? await getSourceFailuresSince(runStartedAt, source_id && recheckSince ? source_id : undefined)
       : []
+    // Every source still waiting on a decision, whatever the window (#196).
+    const proposed = await listProposedSources()
 
     return reply.send({
       data: {
         run_started_at: runStartedAt,
+        proposed_sources: proposed.map((p) => ({
+          id: p.id,
+          name: p.name,
+          url: p.url,
+          proposed_at: p.proposedAt,
+          found_from: p.foundFrom.map((f) => ({ event_id: f.eventId, title: f.title, posted_by_name: f.postedByName })),
+          upcoming_sourced_count: p.upcomingSourcedCount,
+        })),
         source_failures: failures.map((f) => ({
           source_id: f.sourceId,
           name: f.name,
@@ -504,6 +515,21 @@ export async function adminRoutes(app: FastifyInstance) {
   // Dev tool (feedback #138): preview the weekly pipeline-review email
   // without waiting for Wednesday — mirrors sendTestCampReminderEmail's
   // shape exactly.
+  // Proposed sources (feedback #196): approve = start crawling it weekly;
+  // dismiss = leave it off and remove its crawled upcoming events.
+  app.post('/admin/event-sources/:id/approve', { preHandler: requireRole('admin') }, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const result = await approveProposedSource(id, request.currentUser!.id)
+    if (!result.ok) return reply.code(result.status).send({ error: { message: result.message } })
+    return reply.send({ data: { id } })
+  })
+  app.post('/admin/event-sources/:id/dismiss', { preHandler: requireRole('admin') }, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const result = await dismissProposedSource(id, request.currentUser!.id)
+    if (!result.ok) return reply.code(result.status).send({ error: { message: result.message } })
+    return reply.send({ data: { id, removed_count: result.removedCount } })
+  })
+
   app.post('/admin/events/pipeline-review/test-send', { preHandler: requireRole('admin') }, async (request, reply) => {
     const user = request.currentUser!
     if (!user.email) {

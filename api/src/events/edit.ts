@@ -18,7 +18,7 @@ export interface EventEditableFields {
   description: string | null
   times: Times
   location_name: string | null
-  address: string
+  address: string | null
   source_url: string | null
   topic: string | null
   // Present when the caller already has a real uploaded image (a member's

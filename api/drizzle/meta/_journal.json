@@ -393,6 +393,13 @@
       "when": 1793198686089,
       "tag": "0055_clean_giant_girl",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797250697686,
+      "tag": "0056_clean_iron_monger",
+      "breakpoints": true
     }
   ]
 }
