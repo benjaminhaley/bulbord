@@ -35,6 +35,7 @@ import {
 } from '../events/resourcing.js'
 import { approveProposedSource, dismissProposedSource, listProposedSources } from '../events/proposed-sources.js'
 import { sendTestNewsletterEmail } from '../newsletter/service.js'
+import { approveProposedSportsClub, dismissProposedSportsClub, listProposedSportsClubs } from '../sports-clubs/proposed.js'
 import { impersonateUser } from './impersonation.js'
 import { approveMember } from '../auth/signup-approval.js'
 import { deleteMember } from './memberDeletion.js'
@@ -334,7 +335,7 @@ export async function adminRoutes(app: FastifyInstance) {
       ? await getSourceFailuresSince(runStartedAt, source_id && recheckSince ? source_id : undefined)
       : []
     // Every source still waiting on a decision, whatever the window (#196).
-    const proposed = await listProposedSources()
+    const [proposed, proposedListings] = await Promise.all([listProposedSources(), listProposedSportsClubs()])
 
     return reply.send({
       data: {
@@ -346,6 +347,20 @@ export async function adminRoutes(app: FastifyInstance) {
           proposed_at: p.proposedAt,
           found_from: p.foundFrom.map((f) => ({ event_id: f.eventId, title: f.title, posted_by_name: f.postedByName })),
           upcoming_sourced_count: p.upcomingSourcedCount,
+        })),
+        // Researched Sports & Clubs listings waiting on a decision (sports-clubs/proposed.ts).
+        proposed_sports_clubs: proposedListings.map((l) => ({
+          id: l.id,
+          title: l.title,
+          description: l.description,
+          cadence_note: l.cadenceNote,
+          location_name: l.locationName,
+          address: l.address,
+          distance_miles: l.distanceMiles,
+          price_note: l.priceNote,
+          signup_instructions: l.signupInstructions,
+          source_url: l.sourceUrl,
+          first_occurrences: l.firstOccurrences,
         })),
         source_failures: failures.map((f) => ({
           source_id: f.sourceId,
@@ -528,6 +543,19 @@ export async function adminRoutes(app: FastifyInstance) {
     const result = await dismissProposedSource(id, request.currentUser!.id)
     if (!result.ok) return reply.code(result.status).send({ error: { message: result.message } })
     return reply.send({ data: { id, removed_count: result.removedCount } })
+  })
+
+  app.post('/admin/sports-clubs/:id/approve', { preHandler: requireRole('admin') }, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const result = await approveProposedSportsClub(id, request.currentUser!.id)
+    if (!result.ok) return reply.code(result.status).send({ error: { message: result.message } })
+    return reply.send({ data: { id } })
+  })
+  app.post('/admin/sports-clubs/:id/dismiss', { preHandler: requireRole('admin') }, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const result = await dismissProposedSportsClub(id, request.currentUser!.id)
+    if (!result.ok) return reply.code(result.status).send({ error: { message: result.message } })
+    return reply.send({ data: { id } })
   })
 
   app.post('/admin/events/pipeline-review/test-send', { preHandler: requireRole('admin') }, async (request, reply) => {

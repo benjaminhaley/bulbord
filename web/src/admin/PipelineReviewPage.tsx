@@ -31,7 +31,9 @@ import {
   approvePipelineEvent,
   approvePipelineRejectedCandidate,
   approveProposedSource,
+  approveProposedSportsClub,
   dismissProposedSource,
+  dismissProposedSportsClub,
   editPipelineEvent,
   editPipelineRejectedCandidate,
   fetchPipelineReview,
@@ -47,6 +49,7 @@ import {
   type PipelineKeptCandidate,
   type PipelineSourceFailure,
   type PipelineProposedSource,
+  type PipelineProposedSportsClub,
   type PipelineRejectedCandidate,
   type PipelineRetryResult,
 } from './api'
@@ -418,6 +421,58 @@ function ProposedSourcesList({
   )
 }
 
+// Researched Sports & Clubs listings waiting on a decision (2026-12-14, Ben:
+// running clubs to "go over" here). Hidden from members until approved;
+// Approve also finds the listing's photo.
+function ProposedSportsClubsList({
+  listings,
+  busyId,
+  onDecide,
+}: {
+  listings: PipelineProposedSportsClub[]
+  busyId: string | null
+  onDecide: (listing: PipelineProposedSportsClub, approve: boolean) => void
+}) {
+  const dayLabel = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+  return (
+    <IonList>
+      <IonListHeader>
+        <IonLabel>Proposed Sports &amp; Clubs ({listings.length})</IonLabel>
+      </IonListHeader>
+      {listings.map((l) => (
+        <IonItem key={l.id}>
+          <IonLabel className="ion-text-wrap">
+            <h2>{l.title}</h2>
+            {l.description && <p>{l.description}</p>}
+            {l.cadence_note && <p>{l.cadence_note}</p>}
+            <p>
+              {[l.location_name, l.address].filter(Boolean).join(', ')}
+              {l.distance_miles ? ` · ${Number(l.distance_miles).toFixed(1)} mi` : ''}
+            </p>
+            {l.price_note && <p>{l.price_note}</p>}
+            {l.first_occurrences.length > 0 && <p>Next: {l.first_occurrences.map(dayLabel).join(', ')}</p>}
+            {l.source_url && (
+              <p style={{ wordBreak: 'break-word' }}>
+                <a href={l.source_url} target="_blank" rel="noreferrer">
+                  {l.source_url}
+                </a>
+              </p>
+            )}
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <IonButton size="small" fill="outline" disabled={busyId === l.id} onClick={() => onDecide(l, true)}>
+                Approve
+              </IonButton>
+              <IonButton size="small" fill="outline" color="danger" disabled={busyId === l.id} onClick={() => onDecide(l, false)}>
+                Dismiss
+              </IonButton>
+            </div>
+          </IonLabel>
+        </IonItem>
+      ))}
+    </IonList>
+  )
+}
+
 // Pipeline Review (feedback #138, 2026-09-06; extended to a real gate + full
 // checklist 2026-09-06 v2 after Ben's first live look): a candidate that
 // fails a check is held back until fixed or explicitly Approved — a clean
@@ -452,6 +507,7 @@ export function PipelineReviewPage() {
   const [runStartedAt, setRunStartedAt] = useState<string | null>(null)
   const [sourceFailures, setSourceFailures] = useState<PipelineSourceFailure[]>([])
   const [proposedSources, setProposedSources] = useState<PipelineProposedSource[]>([])
+  const [proposedSportsClubs, setProposedSportsClubs] = useState<PipelineProposedSportsClub[]>([])
   const [kept, setKept] = useState<PipelineKeptCandidate[]>([])
   const [rejected, setRejected] = useState<PipelineRejectedCandidate[]>([])
   const [loading, setLoading] = useState(true)
@@ -469,6 +525,7 @@ export function PipelineReviewPage() {
       .then((data) => {
         setSourceFailures(data.sourceFailures)
         setProposedSources(data.proposedSources)
+        setProposedSportsClubs(data.proposedSportsClubs)
         setKept(data.kept)
         setRejected(data.rejected)
         setRunStartedAt(data.runStartedAt)
@@ -885,6 +942,19 @@ export function PipelineReviewPage() {
                     source.id,
                     () => (approve ? approveProposedSource(source.id) : dismissProposedSource(source.id)),
                     approve ? `${source.name} will be checked every week` : `${source.name} dismissed`,
+                  )
+                }
+              />
+            )}
+            {proposedSportsClubs.length > 0 && (
+              <ProposedSportsClubsList
+                listings={proposedSportsClubs}
+                busyId={busyId}
+                onDecide={(listing, approve) =>
+                  runAction(
+                    listing.id,
+                    () => (approve ? approveProposedSportsClub(listing.id) : dismissProposedSportsClub(listing.id)),
+                    approve ? `${listing.title} is now in Sports & Clubs` : `${listing.title} dismissed`,
                   )
                 }
               />

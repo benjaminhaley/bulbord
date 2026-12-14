@@ -182,7 +182,9 @@ describe('renderPipelineReviewHtml', () => {
       rejected: [],
       webUrl: 'https://example.com',
       proposedSources: [{ name: 'Metro <Chicago>', url: 'https://metrochicago.com/' }],
+      proposedListings: [{ title: 'Lakeview Run Club' }],
     })
+    expect(html).toContain('<strong>1</strong> proposed Sports &amp; Clubs listing to approve or dismiss')
     expect(html).toContain('<strong>1</strong> proposed source to approve or dismiss')
     expect(html).toContain('<strong>Metro &lt;Chicago&gt;</strong> — https://metrochicago.com/')
   })

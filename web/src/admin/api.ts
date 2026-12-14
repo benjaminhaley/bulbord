@@ -423,6 +423,22 @@ export interface PipelineProposedSource {
   upcoming_sourced_count: number
 }
 
+// A researched Sports & Clubs listing waiting for Approve / Dismiss (hidden
+// from members until approved; Approve finds its photo).
+export interface PipelineProposedSportsClub {
+  id: string
+  title: string
+  description: string | null
+  cadence_note: string | null
+  location_name: string | null
+  address: string | null
+  distance_miles: string | null
+  price_note: string | null
+  signup_instructions: string | null
+  source_url: string | null
+  first_occurrences: string[]
+}
+
 // scope defaults to 'latest_run' — exactly what the digest email itself
 // describes (Ben: "each pipeline review should be fixed on just that
 // pipeline"), via the same startedAt scoping the email uses. 'all' is the
@@ -437,6 +453,7 @@ export async function fetchPipelineReview(
   runStartedAt: string | null
   sourceFailures: PipelineSourceFailure[]
   proposedSources: PipelineProposedSource[]
+  proposedSportsClubs: PipelineProposedSportsClub[]
   kept: PipelineKeptCandidate[]
   rejected: PipelineRejectedCandidate[]
 }> {
@@ -454,6 +471,7 @@ export async function fetchPipelineReview(
       run_started_at: string | null
       source_failures: PipelineSourceFailure[]
       proposed_sources: PipelineProposedSource[]
+      proposed_sports_clubs?: PipelineProposedSportsClub[]
       kept: PipelineKeptCandidate[]
       rejected: PipelineRejectedCandidate[]
     }
@@ -462,6 +480,7 @@ export async function fetchPipelineReview(
     runStartedAt: body.data.run_started_at,
     sourceFailures: body.data.source_failures,
     proposedSources: body.data.proposed_sources ?? [],
+    proposedSportsClubs: body.data.proposed_sports_clubs ?? [],
     kept: body.data.kept, rejected: body.data.rejected }
 }
 
@@ -475,6 +494,8 @@ async function postPipelineAction(path: string, body?: object): Promise<void> {
 }
 
 export const approveProposedSource = (sourceId: string) => postPipelineAction(`/admin/event-sources/${sourceId}/approve`)
+export const approveProposedSportsClub = (id: string) => postPipelineAction(`/admin/sports-clubs/${id}/approve`)
+export const dismissProposedSportsClub = (id: string) => postPipelineAction(`/admin/sports-clubs/${id}/dismiss`)
 export const dismissProposedSource = (sourceId: string) => postPipelineAction(`/admin/event-sources/${sourceId}/dismiss`)
 
 // Three fundamental actions (Ben's own framing) — Approve/Reject change

@@ -14,6 +14,7 @@ import { createNotification } from '../notifications/service.js'
 import { getLatestEventSourcingRun, getPipelineReviewWindowStart, getSourceFailuresSince } from './resourcing.js'
 import { getPipelineReviewCandidatesSince } from './pipeline-review-service.js'
 import { listProposedSources } from './proposed-sources.js'
+import { listProposedSportsClubs } from '../sports-clubs/proposed.js'
 import { pipelineReviewSubject, renderPipelineReviewHtml } from './pipeline-review-template.js'
 
 async function getAdminRecipients(): Promise<{ id: string; name: string; email: string }[]> {
@@ -30,16 +31,17 @@ async function getAdminRecipients(): Promise<{ id: string; name: string; email: 
 // hardcoded to Ben, so a future delegated/automated approver is covered
 // without a schema change (CLAUDE.md's Product shape).
 export async function sendPipelineReviewEmailForRun(runStartedAt: Date): Promise<{ recipientCount: number }> {
-  const [recipients, { kept, rejected }, sourceFailures, proposedSources] = await Promise.all([
+  const [recipients, { kept, rejected }, sourceFailures, proposedSources, proposedListings] = await Promise.all([
     getAdminRecipients(),
     getPipelineReviewCandidatesSince(runStartedAt),
     getSourceFailuresSince(runStartedAt),
     listProposedSources(),
+    listProposedSportsClubs(),
   ])
 
   const webUrl = requireEnv('PUBLIC_WEB_URL')
   const runDate = new Date()
-  const html = renderPipelineReviewHtml({ runDate, kept, rejected, webUrl, sourceFailures, proposedSources })
+  const html = renderPipelineReviewHtml({ runDate, kept, rejected, webUrl, sourceFailures, proposedSources, proposedListings })
   const subject = pipelineReviewSubject(runDate, kept.length, rejected.length)
   const message = `${kept.length} event${kept.length === 1 ? '' : 's'} added, ${rejected.length} rejected — ready to review`
 
@@ -74,13 +76,14 @@ export async function sendTestPipelineReviewEmail(recipient: { name: string; ema
   const [lastRun, windowStart] = await Promise.all([getLatestEventSourcingRun(), getPipelineReviewWindowStart()])
   // No run has ever happened yet (a fresh install) — nothing to preview.
   const since = windowStart ?? new Date()
-  const [{ kept, rejected }, sourceFailures, proposedSources] = await Promise.all([
+  const [{ kept, rejected }, sourceFailures, proposedSources, proposedListings] = await Promise.all([
     getPipelineReviewCandidatesSince(since),
     getSourceFailuresSince(since),
     listProposedSources(),
+    listProposedSportsClubs(),
   ])
   const webUrl = requireEnv('PUBLIC_WEB_URL')
   const runDate = lastRun?.ranAt ?? new Date()
-  const html = renderPipelineReviewHtml({ runDate, kept, rejected, webUrl, sourceFailures, proposedSources })
+  const html = renderPipelineReviewHtml({ runDate, kept, rejected, webUrl, sourceFailures, proposedSources, proposedListings })
   await sendEmail(recipient.email, pipelineReviewSubject(runDate, kept.length, rejected.length, '[Test] '), html)
 }

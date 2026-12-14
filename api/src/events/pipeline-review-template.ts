@@ -41,6 +41,8 @@ export function renderPipelineReviewHtml(options: {
   // Sources found from member photo posts, waiting for Approve / Dismiss
   // (proposed-sources.ts, feedback #196).
   proposedSources?: { name: string; url: string }[]
+  // Researched Sports & Clubs listings waiting likewise (sports-clubs/proposed.ts).
+  proposedListings?: { title: string }[]
 }): string {
   const { runDate, kept, rejected, webUrl } = options
   const sourceFailures = options.sourceFailures ?? []
@@ -67,6 +69,16 @@ export function renderPipelineReviewHtml(options: {
               <td style="padding:8px 24px 0;">
                 <p style="color:#111111;font-size:15px;margin:0;"><strong>${proposedSources.length}</strong> proposed source${proposedSources.length === 1 ? '' : 's'} to approve or dismiss</p>
                 ${exampleListHtml(proposedSources.map((p) => `<strong>${escapeHtml(p.name)}</strong> — ${escapeHtml(p.url)}`))}
+              </td>
+            </tr>`
+  const proposedListings = options.proposedListings ?? []
+  const proposedListingsRow =
+    proposedListings.length === 0
+      ? ''
+      : `<tr>
+              <td style="padding:8px 24px 0;">
+                <p style="color:#111111;font-size:15px;margin:0;"><strong>${proposedListings.length}</strong> proposed Sports &amp; Clubs listing${proposedListings.length === 1 ? '' : 's'} to approve or dismiss</p>
+                ${exampleListHtml(proposedListings.map((l) => `<strong>${escapeHtml(l.title)}</strong>`))}
               </td>
             </tr>`
   const dateLabel = runDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/Chicago' })
@@ -114,6 +126,7 @@ export function renderPipelineReviewHtml(options: {
             </tr>
             ${failuresRow}
             ${proposedRow}
+            ${proposedListingsRow}
             <tr>
               <td style="padding:8px 24px 0;">
                 <p style="color:#111111;font-size:15px;margin:0;"><strong>${kept.length}</strong> event${kept.length === 1 ? '' : 's'} added${heldBack > 0 ? ` (<strong>${heldBack}</strong> held back — a check failed)` : ''}</p>
