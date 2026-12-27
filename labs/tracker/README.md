@@ -100,7 +100,10 @@ every other goal counts periods that reached their aim. The one still open
 It's drawn next to the ring as a square of dots, the same size for every goal
 (`streakSquare`). The square holds the score's 8 weeks in the streak's units:
 8 dots for a weekly goal, 56 for every day, 16 for two days a week, 4 for every
-2 weeks, 2 for a yearly goal. Dots fill bottom-up, so how full the square is
+2 weeks, 2 for a yearly goal. Each row is a week (2026-12-27, Ben): 7 across
+for every day, 5 for weekdays, 2 for two days a week; a goal counted in
+periods puts 4 weeks in a row (4 weekly dots, 2 two-week ones, 1 four-week
+one), and a yearly goal's 2 dots share one row. Dots fill bottom-up, so how full the square is
 shows the streak against 8 weeks; past that it's simply full. Same blue as the
 ring; the exact count is its label (hover / screen reader).
 
