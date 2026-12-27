@@ -114,7 +114,9 @@ yet.) A goal that isn't red, isn't a check-in, is more than halfway through
 its current period (day 4 of a Sunday–Saturday week) and hasn't reached its
 goal for that period yet (`isBehind`). A plan dated later inside the period
 counts as done. A goal that started inside the period aims for its share by
-days, like the score. Shown as a yellow bar and title; nothing else on the
+days, like the score. An every-few-hours goal answered No since it turned
+yellow isn't yellow again until the next period (2026-12-27, Ben: "I have said
+no… It's answered"). Shown as a yellow bar and title; nothing else on the
 card changes.
 
 ## Behavior

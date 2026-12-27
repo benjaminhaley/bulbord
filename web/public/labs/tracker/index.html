@@ -766,6 +766,10 @@
     var start = startedIso(goal), from = start > ps ? start : ps
     var aim = from === ps ? N : Math.round((N * (dayNumber(pe) - dayNumber(from) + 1)) / length)
     if (!aim) return false
+    // A No answered since the goal turned yellow answers it until the next
+    // period (2026-12-27, Ben: "I have said no… It's answered").
+    var yellowFrom = addDays(ps, Math.floor(length / 2))
+    if (goal.type === 'often' && goal.entries.some(function (e) { return e.outcome === 'missed' && e.date >= yellowFrom && e.date <= today })) return false
     var last = goal.type === 'plan' ? pe : today, seen = {}, hits = 0
     goal.entries.forEach(function (e) {
       if (e.date < from || e.date > last) return
