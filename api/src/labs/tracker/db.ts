@@ -60,6 +60,22 @@ export const trackerEntries = labs.table('tracker_entries', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 })
 
+// One-time goals (2026-12-29, Ben: "a new section… different tab"): a plain
+// checklist, done once, with no question, score or entries.
+export const trackerOnce = labs.table('tracker_once', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  done: boolean('done').notNull().default(false),
+  // The day it was done; null when done but the day isn't known.
+  doneOn: date('done_on'),
+  position: integer('position').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+})
+
 const DDL = `
   CREATE TABLE IF NOT EXISTS lab_tracker.tracker_items (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -117,6 +133,19 @@ const DDL = `
   UPDATE lab_tracker.tracker_items SET target_count = coalesce(times_per_week, 10), target_period_days = 7 WHERE kind = 'often' AND target_count IS NULL;
   DROP INDEX IF EXISTS lab_tracker.tracker_entries_item_idx;
   CREATE INDEX IF NOT EXISTS tracker_entries_item_date_idx ON lab_tracker.tracker_entries (item_id, date);
+  CREATE TABLE IF NOT EXISTS lab_tracker.tracker_once (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    name text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    done boolean NOT NULL DEFAULT false,
+    done_on date,
+    position integer NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    deleted_at timestamptz
+  );
+  CREATE INDEX IF NOT EXISTS tracker_once_user_idx ON lab_tracker.tracker_once (user_id);
 `
 
 // Its own small connection pool, created on first use, so a misbehaving lab

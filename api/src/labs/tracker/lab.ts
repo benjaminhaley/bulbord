@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 
 import type { Lab, LabContext } from '../sandbox.js'
-import { trackerDb, trackerEntries, trackerItems } from './db.js'
+import { trackerDb, trackerEntries, trackerItems, trackerOnce } from './db.js'
 
 // Tracker (Labs). Each member has their own private list of goals. Every goal
 // has a title, a description, a question that turns it red when it's due, and a
@@ -157,6 +157,26 @@ function serializeItem(item: Item, entries: Entry[] = []) {
     created_at: item.createdAt.toISOString(),
     entries: entries.map(serializeEntry),
   }
+}
+
+type Once = typeof trackerOnce.$inferSelect
+type OnceBody = { name?: unknown; description?: unknown; done?: unknown; done_on?: unknown }
+
+function serializeOnce(o: Once) {
+  return { id: o.id, name: o.name, description: o.description, done: o.done, done_on: o.doneOn, created_at: o.createdAt.toISOString() }
+}
+
+// The fields given, checked. Marking one not done clears its day; done with no
+// day given leaves the day unknown.
+function parseOnce(body: OnceBody): Partial<Once> {
+  const changes: Partial<Once> = {}
+  if (body.name !== undefined) changes.name = parseText(body.name, MAX_NAME, 'Title', true)
+  if (body.description !== undefined) changes.description = parseText(body.description, MAX_DESCRIPTION, 'Note', false)
+  if (body.done !== undefined) {
+    changes.done = parseBool(body.done, 'done')
+    changes.doneOn = changes.done && body.done_on !== undefined ? parseDate(body.done_on, 'done_on') : null
+  } else if (body.done_on !== undefined) throw badRequest('done_on goes with done')
+  return changes
 }
 
 export const tracker: Lab = { name: 'tracker', database: true, plugin: trackerRoutes }
@@ -386,5 +406,55 @@ async function trackerRoutes(app: FastifyInstance, ctx: LabContext) {
       .returning({ id: trackerEntries.id })
     if (deleted.length === 0) throw notFound()
     return { id: request.params.id, deleted: true }
+  })
+
+  // One-time goals, the page's second tab: a checklist in the order added.
+  app.get('/once', async (request) => {
+    const db = await database()
+    const rows = await db
+      .select()
+      .from(trackerOnce)
+      .where(and(eq(trackerOnce.userId, member(request)), isNull(trackerOnce.deletedAt)))
+      .orderBy(asc(trackerOnce.position), asc(trackerOnce.createdAt))
+    return { data: rows.map(serializeOnce) }
+  })
+
+  app.post<{ Body: OnceBody }>('/once', async (request, reply) => {
+    const db = await database()
+    const userId = member(request)
+    const body = request.body ?? {}
+    const [row] = await db
+      .insert(trackerOnce)
+      .values({
+        ...parseOnce(body),
+        userId,
+        name: parseText(body.name, MAX_NAME, 'Title', true),
+        position: sql`(select coalesce(max(position) + 1, 0) from ${trackerOnce} where ${trackerOnce.userId} = ${userId})`,
+      })
+      .returning()
+    return reply.code(201).send(serializeOnce(row))
+  })
+
+  async function changeOnce(id: string, userId: string, changes: Partial<Once>) {
+    if (!UUID_RE.test(id)) throw notFound()
+    const db = await database()
+    const [row] = await db
+      .update(trackerOnce)
+      .set({ ...changes, updatedAt: new Date() })
+      .where(and(eq(trackerOnce.id, id), eq(trackerOnce.userId, userId), isNull(trackerOnce.deletedAt)))
+      .returning()
+    if (!row) throw notFound()
+    return row
+  }
+
+  app.patch<{ Params: { id: string }; Body: OnceBody }>('/once/:id', async (request) => {
+    const changes = parseOnce(request.body ?? {})
+    if (Object.keys(changes).length === 0) throw badRequest('Nothing to change')
+    return serializeOnce(await changeOnce(request.params.id, member(request), changes))
+  })
+
+  app.delete<{ Params: { id: string } }>('/once/:id', async (request) => {
+    const row = await changeOnce(request.params.id, member(request), { deletedAt: new Date() })
+    return { id: row.id, deleted: true }
   })
 }

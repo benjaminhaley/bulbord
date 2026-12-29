@@ -30,6 +30,7 @@ describe.skipIf(!process.env.DATABASE_URL)('tracker lab', () => {
 
   afterAll(async () => {
     await admin.unsafe('DELETE FROM lab_tracker.tracker_entries WHERE user_id IN ($1, $2)', [member, other])
+    await admin.unsafe('DELETE FROM lab_tracker.tracker_once WHERE user_id IN ($1, $2)', [member, other])
     await admin.unsafe('DELETE FROM lab_tracker.tracker_items WHERE user_id IN ($1, $2)', [member, other])
     await admin.end()
     await app.close()
@@ -189,6 +190,28 @@ describe.skipIf(!process.env.DATABASE_URL)('tracker lab', () => {
     expect((await call('PATCH', `/items/${goal.id}`, { type: 'often', every_hours: 168, today: '2026-10-05' })).statusCode).toBe(200)
     const read = (await call('GET', '/items')).json().data.find((g: { id: string }) => g.id === goal.id)
     expect(read.entries).toMatchObject([{ date: '2026-10-01', outcome: 'kept' }])
+  })
+
+  it('keeps one-time goals as a private checklist', async () => {
+    const first = (await call('POST', '/once', { name: ' Volunteer once ' })).json()
+    expect(first).toMatchObject({ name: 'Volunteer once', description: '', done: false, done_on: null })
+    // Done with the day unknown.
+    expect((await call('POST', '/once', { name: 'Buy a computer', done: true })).json()).toMatchObject({ done: true, done_on: null })
+    expect((await call('POST', '/once', { name: ' ' })).statusCode).toBe(400)
+    expect((await call('GET', '/once')).json().data.map((o: { name: string }) => o.name)).toEqual(['Volunteer once', 'Buy a computer'])
+
+    const patch = (body: object, as = member) => call('PATCH', `/once/${first.id}`, body, as)
+    expect((await patch({ done: true, done_on: '2026-12-29' })).json()).toMatchObject({ done: true, done_on: '2026-12-29' })
+    expect((await patch({ description: 'Food pantry' })).json()).toMatchObject({ description: 'Food pantry', done_on: '2026-12-29' })
+    expect((await patch({ done: false })).json()).toMatchObject({ done: false, done_on: null })
+    expect((await patch({})).statusCode).toBe(400)
+    expect((await patch({ done: 'yes' })).statusCode).toBe(400)
+
+    expect((await patch({ name: 'Taken' }, other)).statusCode).toBe(404)
+    expect((await call('DELETE', `/once/${first.id}`, undefined, other)).statusCode).toBe(404)
+    expect((await call('GET', '/once', undefined, other)).json().data).toEqual([])
+    expect((await call('DELETE', `/once/${first.id}`)).statusCode).toBe(200)
+    expect((await call('GET', '/once')).json().data).toHaveLength(1)
   })
 
   it("hides one member's goals from another", async () => {

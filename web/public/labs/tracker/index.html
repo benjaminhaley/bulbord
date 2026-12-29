@@ -207,6 +207,23 @@
   .remove { flex: none; background: none; border: 0; padding: 4px; margin: -2px -4px -2px 0; color: #a0a0a6; cursor: pointer; display: inline-flex; }
   .remove svg { width: 18px; height: 18px; fill: currentColor; }
   .empty { color: var(--muted); font-size: 0.875rem; margin: 0; }
+  /* The two tabs, under the title in the same sticky header. */
+  header { flex-wrap: wrap; padding-bottom: 0; }
+  .tabs { display: flex; flex-basis: 100%; }
+  .tabs button { flex: 1; padding: 10px 0; background: none; border: 0; border-bottom: 3px solid transparent; color: var(--bar-ink); opacity: 0.7; font: inherit; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+  .tabs button[aria-selected=true] { border-bottom-color: var(--bar-ink); opacity: 1; }
+  /* A one-time goal: a check to tap, its title, and its note when opened. No
+     red or green bar: it's never due. */
+  .card.once { border-left: 0; margin-bottom: 8px; }
+  .once-row { display: flex; align-items: flex-start; }
+  .once-row .check { flex: none; padding: 12px 8px 12px 14px; background: none; border: 0; color: var(--muted); cursor: pointer; display: inline-flex; }
+  .once-row .check svg { width: 24px; height: 24px; fill: currentColor; }
+  .once.done .check { color: var(--green); }
+  .once-row .once-name { flex: 1; min-width: 0; padding: 13px 16px 13px 4px; background: none; border: 0; font: inherit; font-size: 1rem; line-height: 1.4; color: var(--ink); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  .once.done .once-name { color: var(--muted); }
+  .once-name small { display: block; color: var(--muted); font-size: 0.8125rem; }
+  .once-body { padding: 0 16px 12px; display: grid; gap: 10px; }
+  .done-toggle { margin: 12px 0 6px; }
 </style>
 </head>
 <body>
@@ -214,6 +231,10 @@
   <a href="/labs" aria-label="Back to Labs">‹ Labs</a>
   <h1>Tracker</h1>
   <button class="icon-btn" id="add-btn" type="button" aria-label="Add a goal" hidden><svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="repeating" aria-selected="true">Repeating</button>
+    <button type="button" role="tab" data-tab="once" aria-selected="false">One-time</button>
+  </div>
 </header>
 <main>
   <div id="list"><p class="msg">Loading…</p></div>
@@ -229,7 +250,12 @@
 
   var listEl = document.getElementById('list')
   var addBtn = document.getElementById('add-btn')
+  var tabButtons = document.querySelectorAll('.tabs button')
+  var tab = location.hash === '#one-time' ? 'once' : 'repeating' // in the URL, so a reload stays put
   var goals = []
+  var once = [] // the one-time goals
+  var openOnceId = null // the expanded one-time goal
+  var doneOpen = false // the Done section
   var adding = false
   var openId = null // the expanded goal
   var titleEditing = null // the goal whose title is being edited (hold the title)
@@ -818,6 +844,8 @@
 
   function render() {
     listEl.innerHTML = ''
+    Array.prototype.forEach.call(tabButtons, function (b) { b.setAttribute('aria-selected', String(b.dataset.tab === tab)) })
+    if (tab === 'once') { renderOnceList(); return }
     if (adding) listEl.appendChild(renderNewGoalForm())
     if (goals.length === 0 && !adding) listEl.appendChild(el('p', { class: 'msg', text: 'No goals yet — tap + to add one.' }))
     if (!openId || order.length !== goals.length) order = sortedGoals().map(function (g) { return g.id })
@@ -825,6 +853,81 @@
     justOpened = false
     Array.prototype.forEach.call(listEl.querySelectorAll('.note-field'), fitNote)
     addBtn.hidden = false
+  }
+
+  // ---- One-time goals: a checklist, in the order added ----
+  // Checked ones move to a folded Done section, where unchecking brings them
+  // back.
+  function renderOnceList() {
+    var todo = once.filter(function (o) { return !o.done }), done = once.filter(function (o) { return o.done })
+    if (adding) listEl.appendChild(renderNewOnceForm())
+    if (!todo.length && !adding) listEl.appendChild(el('p', { class: 'msg', text: done.length ? 'All done.' : 'No one-time goals yet — tap + to add one.' }))
+    todo.forEach(function (o) { listEl.appendChild(renderOnce(o)) })
+    if (done.length) {
+      var toggle = el('button', { class: 'history-toggle done-toggle', type: 'button', 'aria-expanded': String(doneOpen), onclick: function () { doneOpen = !doneOpen; render() } })
+      toggle.innerHTML = '<svg viewBox="0 0 24 24"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>'
+      toggle.appendChild(document.createTextNode('Done (' + done.length + ')'))
+      listEl.appendChild(toggle)
+      if (doneOpen) done.forEach(function (o) { listEl.appendChild(renderOnce(o)) })
+    }
+    addBtn.hidden = false
+  }
+
+  function saveOnce(o, body) { return saving(api('PATCH', '/once/' + o.id, body)) }
+
+  function renderOnce(o) {
+    var open = openOnceId === o.id
+    var check = el('button', { class: 'check', type: 'button', role: 'checkbox', 'aria-checked': String(o.done), 'aria-label': o.name, onclick: function () {
+      check.disabled = true
+      if (open) openOnceId = null
+      saveOnce(o, o.done ? { done: false } : { done: true, done_on: todayIso() })
+    } })
+    check.innerHTML = o.done
+      ? '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8z"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></svg>'
+    var name = el('button', { class: 'once-name', type: 'button', 'aria-expanded': String(open), onclick: function () { openOnceId = open ? null : o.id; render() } }, [
+      o.name,
+      o.description && !open ? el('small', { text: o.description }) : null,
+      o.done && o.done_on ? el('small', { text: 'Done ' + fullDateLabel(o.done_on) }) : null,
+    ])
+    return el('div', { class: 'card once' + (o.done ? ' done' : '') }, [
+      el('div', { class: 'once-row' }, [check, name]),
+      open ? el('div', { class: 'once-body' }, [
+        titleSetting(o, saveOnce),
+        descriptionSetting(o, saveOnce, 'Note'),
+        el('div', { class: 'goal-foot' }, [
+          el('button', { class: 'btn text', type: 'button', text: 'Delete goal', onclick: function () {
+            if (!confirm('Delete the "' + o.name + '" goal?')) return
+            openOnceId = null
+            saving(api('DELETE', '/once/' + o.id))
+          } }),
+        ]),
+      ]) : null,
+    ])
+  }
+
+  function renderNewOnceForm() {
+    var nameInput = el('input', { type: 'text', maxlength: '80', placeholder: 'e.g. Volunteer at least once', 'aria-label': 'Title' })
+    var noteInput = el('textarea', { maxlength: '500', rows: '2', placeholder: 'Optional', 'aria-label': 'Note' })
+    var errorEl = el('div', { class: 'error' })
+    var save = el('button', { class: 'btn primary', type: 'submit', text: 'Add' })
+    var cancel = el('button', { class: 'btn text', type: 'button', text: 'Cancel', onclick: function () { adding = false; render() } })
+    var form = el('form', { class: 'inline', onsubmit: function (e) {
+      e.preventDefault()
+      if (!nameInput.value.trim()) { errorEl.textContent = 'Give it a title'; return }
+      save.disabled = cancel.disabled = true
+      api('POST', '/once', { name: nameInput.value, description: noteInput.value })
+        .then(function () { adding = false; return load() })
+        .catch(function (err) { errorEl.textContent = err.message; save.disabled = cancel.disabled = false })
+    } }, [
+      el('label', { text: 'New one-time goal' }),
+      el('label', {}, ['Title', nameInput]),
+      el('label', {}, ['Note', noteInput]),
+      errorEl,
+      el('div', { class: 'row' }, [save, cancel]),
+    ])
+    setTimeout(function () { nameInput.focus() }, 0)
+    return el('div', { class: 'card new' }, [form])
   }
 
   // Red first, then green (upcoming plans soonest at the top), alphabetically.
@@ -1085,26 +1188,27 @@
     return notesSetting(goal)
   }
 
-  function titleSetting(goal) {
+  // Both tabs' goals use these two; `save` is how that kind is saved.
+  function titleSetting(goal, save) {
     var input = el('input', { type: 'text', maxlength: '80', value: goal.name, 'aria-label': 'Title' })
     input.addEventListener('change', function () {
       var text = input.value.trim()
       if (!text) { input.value = goal.name; return }
-      if (text !== goal.name) saveGoal(goal, { name: text })
+      if (text !== goal.name) (save || saveGoal)(goal, { name: text })
     })
     return el('label', { class: 'question-setting' }, [el('span', { text: 'Title' }), input])
   }
 
   // Optional, any type: shown at the top of the open card (also tap-to-edit
   // there). Empty = none.
-  function descriptionSetting(goal) {
-    var area = el('textarea', { maxlength: '500', rows: '3', placeholder: 'Optional', 'aria-label': 'Description' })
+  function descriptionSetting(goal, save, label) {
+    var area = el('textarea', { maxlength: '500', rows: '3', placeholder: 'Optional', 'aria-label': label || 'Description' })
     area.value = goal.description || ''
     area.addEventListener('change', function () {
       var text = area.value.trim()
-      if (text !== (goal.description || '')) saveGoal(goal, { description: text })
+      if (text !== (goal.description || '')) (save || saveGoal)(goal, { description: text })
     })
-    return el('label', { class: 'question-setting' }, [el('span', { text: 'Description' }), area])
+    return el('label', { class: 'question-setting' }, [el('span', { text: label || 'Description' }), area])
   }
 
   // When it asks: the four ways, the chosen one's own setting under it.
@@ -1376,11 +1480,23 @@
   function showMessage(html) { listEl.innerHTML = '<p class="msg">' + html + '</p>'; addBtn.hidden = true }
 
   function load() {
-    return api('GET', '/items').then(function (json) { goals = json.data; render() }).catch(function (err) {
+    return Promise.all([api('GET', '/items'), api('GET', '/once')]).then(function (lists) { goals = lists[0].data; once = lists[1].data; render() }).catch(function (err) {
       if (err.status === 401 || err.status === 403) showMessage('Sign in to Bulbord to use the tracker. <a href="/">Go to Bulbord</a>')
       else showMessage('Couldn’t load the tracker: ' + err.message.replace(/</g, '&lt;'))
     })
   }
+
+  Array.prototype.forEach.call(tabButtons, function (b) {
+    b.addEventListener('click', function () {
+      if (tab === b.dataset.tab) return
+      tab = b.dataset.tab
+      adding = false
+      openId = openOnceId = titleEditing = null
+      history.replaceState(null, '', tab === 'once' ? '#one-time' : location.pathname + location.search)
+      if (!addBtn.hidden) render() // hidden: still loading, or signed out
+      window.scrollTo(0, 0)
+    })
+  })
 
   addBtn.addEventListener('click', function () {
     adding = true
@@ -1391,7 +1507,7 @@
   // Re-check red and the scores when coming back to the page (dates roll
   // over), unless a form is open (re-rendering would drop what's typed).
   window.addEventListener('pageshow', function (e) { if (e.persisted) load() })
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && token && goals.length && !adding && !openId) render() })
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && token && goals.length && !adding && !openId && tab === 'repeating') render() })
 
   if (!token) showMessage('Sign in to Bulbord to use the tracker. <a href="/">Go to Bulbord</a>')
   else load()

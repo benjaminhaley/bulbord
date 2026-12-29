@@ -9,7 +9,20 @@ started), which builds up over time and can't be fixed on any one day. Built 202
 
 - Page: `web/public/labs/tracker/index.html` (served at `/labs/tracker/`)
 - Server: `api/src/labs/tracker/` (`lab.ts` routes, `db.ts` tables)
-- Data: schema `lab_tracker` (tables `tracker_items`, `tracker_entries`)
+- Data: schema `lab_tracker` (tables `tracker_items`, `tracker_entries`,
+  `tracker_once`)
+- Two tabs: **Repeating** (everything below unless it says otherwise) and
+  **One-time**
+
+## One-time goals
+
+(2026-12-29, Ben: "a new section of the tracker with these one time goals.
+Different tab".) A plain checklist in its own table, in the order added: a
+title, an optional note (shown small under the title), and a check. Never red,
+no question, score or streak. Checking one records today as its day and moves
+it to a folded "Done (N)" section; unchecking it there brings it back. Tapping
+the title opens its title, note and Delete. The header + adds one to whichever
+tab is showing. The tab is in the URL (`#one-time`), so a reload stays on it.
 
 ## The parts of a goal
 
@@ -248,6 +261,10 @@ All under `/labs/tracker` on the API, bearer token as for Bulbord.
   defaults to the server's UTC date). Rules per type as above.
   `PATCH /entries/:id` `{date?, note?, today?}` edits a plan or progress entry
   under the same date rules. `DELETE /entries/:id` (soft delete).
+- `GET /once`, `POST /once` `{name, description?, done?, done_on?}`,
+  `PATCH /once/:id` (same fields), `DELETE /once/:id` (soft): the one-time
+  goals, each `{id, name, description, done, done_on, created_at}`. `done_on`
+  only goes with `done`; done without it means the day isn't known.
 - Tested in `api/src/labs/tracker/lab.test.ts` (real Postgres).
 
 ## Data
